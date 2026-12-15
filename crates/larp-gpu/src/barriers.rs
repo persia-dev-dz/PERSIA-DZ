@@ -1776,9 +1776,64 @@ fn transition_runs(textures: &[Texture], enabled: bool) -> std::borrow::Cow<'_, 
     Cow::Owned(runs)
 }
 
+fn parse_persia_barrier_opt(raw: Option<&str>, persia_active: bool) -> bool {
+    match raw.map(str::trim) {
+        Some("0" | "off" | "false" | "OFF" | "FALSE") => false,
+        Some("1" | "on" | "true" | "ON" | "TRUE") => true,
+        _ => persia_active,
+    }
+}
+
+fn persia_barrier_opt_enabled() -> bool {
+    static RAW: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let raw = RAW.get_or_init(|| std::env::var("LARP_PERSIA_BARRIER_OPT").ok());
+    parse_persia_barrier_opt(raw.as_deref(), crate::profile::is_persia())
+}
+
+fn fold_texture_barriers(textures: &[Texture]) -> Vec<Texture> {
+    let mut out: Vec<Texture> = Vec::with_capacity(textures.len());
+    for &next in textures {
+        // Only drop pure zero-sync / zero-access self-transitions; never drop
+        // execution or memory barriers (`SYNC_*` / `ACCESS_*` / `UAV` / `RT`).
+        let is_pure_noop = next.flags == 0
+            && next.layout[0] == next.layout[1]
+            && next.sync == [SYNC_NONE, SYNC_NONE]
+            && next.access == [ACCESS_NO_ACCESS, ACCESS_NO_ACCESS];
+        if is_pure_noop {
+            continue;
+        }
+        if let Some(prev) = out.last_mut()
+            && prev.resource == next.resource
+            && prev.sub == next.sub
+            && prev.flags == 0
+            && next.flags == 0
+            && prev.layout[1] == next.layout[0]
+            && prev.layout[0] != next.layout[1]
+            && (prev.access[1] & (ACCESS_UNORDERED_ACCESS | ACCESS_RENDER_TARGET | ACCESS_DEPTH_STENCIL_WRITE)) == 0
+        {
+            prev.sync[1] = next.sync[1];
+            prev.access[1] = next.access[1];
+            prev.layout[1] = next.layout[1];
+            continue;
+        }
+        out.push(next);
+    }
+    out
+}
+
 /// Only compact the ranges of identical finalized tuples. The original
 /// per-entry layouts and write intent have already been published by Read.
 fn record(list7: &ID3D12GraphicsCommandList7, globals: &[Global], textures: &[Texture]) {
+    let folded_opt;
+    let textures = if textures.len() > 1 && persia_barrier_opt_enabled() {
+        folded_opt = fold_texture_barriers(textures);
+        if globals.is_empty() && folded_opt.is_empty() {
+            return;
+        }
+        folded_opt.as_slice()
+    } else {
+        textures
+    };
     static RUNS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let enabled = textures.len() > 1 && *RUNS.get_or_init(|| crate::enabled_by_default("LARP_TRANSITION_RUNS"));
     let runs = transition_runs(textures, enabled);
@@ -3420,5 +3475,51 @@ mod copy_source_layout_tests {
             assert_eq!(n, 1);
             assert_eq!(after[0].resource, dst);
         }
+    }
+
+    #[test]
+    fn persia_barrier_opt_folds_runs_and_drops_noops() {
+        use super::{fold_texture_barriers, parse_persia_barrier_opt};
+        assert!(!parse_persia_barrier_opt(None, false));
+        assert!(parse_persia_barrier_opt(None, true));
+        assert!(!parse_persia_barrier_opt(Some("0"), true));
+
+        let res = std::ptr::dangling_mut::<std::ffi::c_void>();
+        let pure_noop = Texture {
+            sync: [SYNC_NONE, SYNC_NONE],
+            access: [ACCESS_NO_ACCESS, ACCESS_NO_ACCESS],
+            layout: [LAYOUT_COMMON, LAYOUT_COMMON],
+            resource: res,
+            sub: WHOLE,
+            flags: 0,
+        };
+        let self_uav = Texture {
+            sync: [SYNC_COMPUTE_SHADING, SYNC_COMPUTE_SHADING],
+            access: [ACCESS_UNORDERED_ACCESS, ACCESS_UNORDERED_ACCESS],
+            layout: [LAYOUT_UNORDERED_ACCESS, LAYOUT_UNORDERED_ACCESS],
+            resource: res,
+            sub: WHOLE,
+            flags: 0,
+        };
+        let a_to_b = Texture {
+            sync: [SYNC_ALL, SYNC_COPY],
+            access: [ACCESS_COMMON, ACCESS_COPY_DEST],
+            layout: [LAYOUT_COMMON, LAYOUT_COPY_DEST],
+            resource: res,
+            sub: WHOLE,
+            flags: 0,
+        };
+        let b_to_c = Texture {
+            sync: [SYNC_COPY, SYNC_PIXEL_SHADING],
+            access: [ACCESS_COPY_DEST, ACCESS_SHADER_RESOURCE],
+            layout: [LAYOUT_COPY_DEST, LAYOUT_SHADER_RESOURCE],
+            resource: res,
+            sub: WHOLE,
+            flags: 0,
+        };
+        let folded = fold_texture_barriers(&[pure_noop, a_to_b, b_to_c, self_uav]);
+        assert_eq!(folded.len(), 2);
+        assert_eq!(folded[0].layout, [LAYOUT_COMMON, LAYOUT_SHADER_RESOURCE]);
+        assert_eq!(folded[1].layout, [LAYOUT_UNORDERED_ACCESS, LAYOUT_UNORDERED_ACCESS]);
     }
 }

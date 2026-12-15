@@ -62,7 +62,9 @@ struct Scratch<T> {
 // the requesting CPU worker, which already has the complete source data.
 const SCRATCH_ARENAS_MAX: usize = 4;
 const SCRATCH_ARENAS_TIGHT: usize = 3;
+const SCRATCH_ARENAS_PERSIA: usize = 2;
 const SCRATCH_IDLE_MS: u64 = 10_000;
+const PERSIA_SCRATCH_IDLE_MS: u64 = 2_500;
 
 struct ScratchPool<T> {
     arenas: Vec<Arc<Scratch<T>>>,
@@ -80,8 +82,17 @@ impl<T> ScratchPool<T> {
 
 static SCRATCH: Mutex<ScratchPool<ID3D12Resource>> = Mutex::new(ScratchPool::new());
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn arena_limit_for(tight: bool, figures: Option<(crate::cardmem::Figures, u64)>) -> usize {
-    match figures {
+    arena_limit_for_profile(tight, false, figures)
+}
+
+fn arena_limit_for_profile(
+    tight: bool,
+    persia: bool,
+    figures: Option<(crate::cardmem::Figures, u64)>,
+) -> usize {
+    let base = match figures {
         Some((f, _)) if f.over_budget() => 1,
         Some((f, _)) if f.budget != 0 && f.used > f.target() => {
             if tight { 1 } else { 2 }
@@ -94,13 +105,15 @@ fn arena_limit_for(tight: bool, figures: Option<(crate::cardmem::Figures, u64)>)
                 SCRATCH_ARENAS_MAX
             }
         }
-    }
+    };
+    if persia { base.min(SCRATCH_ARENAS_PERSIA) } else { base }
 }
 
 fn current_arena_limit() -> usize {
     let tight = crate::cardmem::tight_budget();
+    let persia = crate::profile::is_persia();
     let figures = crate::cardmem::figures().map(|f| (f, crate::cardmem::compaction_threshold(f)));
-    arena_limit_for(tight, figures)
+    arena_limit_for_profile(tight, persia, figures)
 }
 
 fn output_buffer(
@@ -190,11 +203,14 @@ fn output_buffer_in<T: Clone>(
 /// Releases idle scratch arenas beyond the warm reserve (or all idle arenas
 /// when VRAM is over budget). Called periodically off the hot streaming path.
 pub(crate) fn trim_idle() {
+    let persia = crate::profile::is_persia();
+    let pressured = persia && crate::cardmem::persia_pressured();
     let figures = crate::cardmem::figures();
     let over_budget = figures.is_some_and(|f| f.over_budget());
     let limit = current_arena_limit();
-    let keep = if over_budget { 0 } else { 1 };
-    let dropped = trim_idle_in(&SCRATCH, crate::host::now_ms(), limit, keep, SCRATCH_IDLE_MS);
+    let keep = if over_budget || pressured { 0 } else { 1 };
+    let idle_ms = if persia { PERSIA_SCRATCH_IDLE_MS } else { SCRATCH_IDLE_MS };
+    let dropped = trim_idle_in(&SCRATCH, crate::host::now_ms(), limit, keep, idle_ms);
     drop(dropped);
 }
 

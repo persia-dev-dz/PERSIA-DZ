@@ -42,6 +42,7 @@ const LARGEST: u64 = 1 << 20;
 const ALIGN: u64 = 1 << 16;
 /// What the heaps kept may hold past twice the copies alive.
 const SLACK: u64 = 64 << 20;
+const PERSIA_SLACK: u64 = 16 << 20;
 
 /// The bytes of copies placed and alive, and of the heaps that hold them
 /// (with the one placed in now).
@@ -92,7 +93,19 @@ fn fit(next: u64, size: u64) -> Option<(u64, u64)> {
 
 /// Whether one more heap may be made for a copy of `size` bytes, with
 /// `live` bytes of copies alive and `kept` bytes of heaps kept.
+#[allow(dead_code)]
 fn may_grow(live: u64, kept: u64, size: u64) -> bool {
+    may_grow_for(live, kept, size, false)
+}
+
+fn may_grow_for(live: u64, kept: u64, size: u64, persia: bool) -> bool {
+    if persia {
+        return kept.saturating_add(HEAP)
+            <= live
+                .saturating_add(live / 4)
+                .saturating_add(size)
+                .saturating_add(PERSIA_SLACK);
+    }
     kept.saturating_add(HEAP)
         <= live
             .saturating_add(size)
@@ -152,7 +165,7 @@ impl<H: Clone> Slabs<H> {
         // Release the book before checking the budget. The last placed
         // copy, if any, still keeps its share of the accounting alive.
         out.gone = self.now.take().map(|n| n.heap);
-        if !may_grow(counts.live.load(Relaxed), counts.kept.load(Relaxed), bytes) {
+        if !may_grow_for(counts.live.load(Relaxed), counts.kept.load(Relaxed), bytes, crate::profile::is_persia()) {
             return out;
         }
         let Some((at, end)) = fit(0, bytes) else { return out };
@@ -192,7 +205,25 @@ fn enabled() -> bool {
 
 /// A fresh range for an owned copy, or None to commit on its own.
 pub(crate) fn place(size: u64) -> Option<(ID3D12Heap, u64, Placed)> {
-    place_owned(&SLABS, size, enabled(), || make(false))
+    let allow = enabled()
+        && !(crate::profile::is_persia()
+            && crate::hostmem::pool_card_bytes(crate::hostmem::Pool::Copies)
+                >= crate::shadow::persia_copies_limit());
+    place_owned(&SLABS, size, allow, || make(false))
+}
+
+/// Drops the active unpinned tail heap pointer when `Pool::Copies` exceeds its Persia limit.
+pub(crate) fn trim_tail_if_over_cap() {
+    if !crate::profile::is_persia() {
+        return;
+    }
+    let over = crate::hostmem::pool_card_bytes(crate::hostmem::Pool::Copies)
+        >= crate::shadow::persia_copies_limit();
+    if over && let Ok(mut guard) = SLABS.try_lock() {
+        let gone = guard.now.take().map(|n| n.heap);
+        drop(guard);
+        drop(gone);
+    }
 }
 
 fn place_owned<H: Clone>(
@@ -467,5 +498,12 @@ mod tests {
             placed > 0 && committed > 0,
             "placed {placed} committed {committed}"
         );
+    }
+
+    #[test]
+    fn persia_copy_slab_tightens_slack_from_64mib_to_16mib() {
+        assert!(!may_grow_for(64 << 20, 128 << 20, 1 << 20, true));
+        assert!(may_grow_for(128 << 20, 128 << 20, 1 << 20, true));
+        assert!(may_grow_for(64 << 20, 128 << 20, 1 << 20, false));
     }
 }

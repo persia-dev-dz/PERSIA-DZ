@@ -111,13 +111,22 @@ const CARD_KINDS: [Kind; 2] = [Kind::Card, Kind::CardTilesFixed];
 /// heap empty sooner, and the spare kept empty is half as large.
 /// (LarpCity PR #5691.)
 const SMALL_CARD_HEAP: u64 = 64 << 20;
+const PERSIA_CARD_HEAP: u64 = 32 << 20;
 const SMALL_CARD: u64 = 10 << 30;
+const PERSIA_FREE_HEAP_CAP: u64 = 160 << 20;
+const PERSIA_SPARE_IDLE_MS: u64 = 1_500;
+const PERSIA_PRESSURE_IDLE_MS: u64 = 300;
+const PERSIA_UPLOAD_IDLE_MS: u64 = 500;
 
 /// The heap size for a card of `dedicated` bytes of its own memory (0:
 /// unknown).
 /// (LarpCity PR #5691.)
 fn heap_size_for(dedicated: u64) -> u64 {
     if dedicated != 0 && dedicated < SMALL_CARD { SMALL_CARD_HEAP } else { HEAP }
+}
+
+fn heap_size_for_profile(dedicated: u64, persia: bool) -> u64 {
+    if persia { PERSIA_CARD_HEAP } else { heap_size_for(dedicated) }
 }
 
 /// The heaps' size for the run, by the adapter's memory at the first heap.
@@ -129,7 +138,8 @@ fn heap_size() -> u64 {
     }
     // Before the host is made the default, not kept: each heap keeps its own size.
     let Some(host) = crate::host::host() else { return HEAP };
-    *SIZE.get_or_init(|| heap_size_for(host.adapter_memory()))
+    let persia = crate::profile::is_persia();
+    *SIZE.get_or_init(|| heap_size_for_profile(host.adapter_memory(), persia))
 }
 
 // Isolate the buffer part of iguessrob's LarpCity #4574, following Fr4nzz's
@@ -616,6 +626,15 @@ fn grow(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     crate::made::at("heap of placed buffers", size);
     crate::hostmem::heap_of_pieces(kind.place(), size);
     crate::host::name(&heap, || heap_name(kind, size));
+    let priority = match kind {
+        Kind::Card | Kind::CardTilesFixed => {
+            windows::Win32::Graphics::Direct3D12::D3D12_RESIDENCY_PRIORITY_HIGH
+        }
+        Kind::Upload | Kind::ReadBack | Kind::Shared => {
+            windows::Win32::Graphics::Direct3D12::D3D12_RESIDENCY_PRIORITY_LOW
+        }
+    };
+    crate::residency::set_heap_priority(&device, &heap, priority);
     let mut free = BTreeMap::new();
     if free_bytes > 0 {
         free.insert(len, free_bytes);
@@ -716,11 +735,87 @@ fn trim_card_spare(growth: Growth, empty: bool, empty_since: Option<u64>, now: u
     empty && growth.allowed(now) && empty_since.is_some_and(|since| now.saturating_sub(since) >= idle_ms)
 }
 
+/// Returns indices of empty idle heaps to release, keeping up to `keep`
+/// most recently emptied heaps warm when allowed.
+fn persia_trim_idle_indices(
+    empty_since: &[Option<u64>],
+    now: u64,
+    idle_ms: u64,
+    keep: usize,
+) -> Vec<usize> {
+    let mut empty: Vec<(usize, u64)> = empty_since
+        .iter()
+        .enumerate()
+        .filter_map(|(i, since)| since.map(|s| (i, s)))
+        .collect();
+    if empty.len() <= keep {
+        return Vec::new();
+    }
+    // Sort newest-first so we keep the warmest `keep` spares and reap older cold heaps.
+    empty.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    empty
+        .into_iter()
+        .skip(keep)
+        .filter(|&(_, since)| now.saturating_sub(since) >= idle_ms)
+        .map(|(i, _)| i)
+        .collect()
+}
+
+fn trim_persia_free_heaps(f: crate::cardmem::Figures) -> bool {
+    let pressured = crate::cardmem::persia_pressured();
+    let free_heaps = crate::hostmem::card_free_heaps_bytes();
+    let over_free_cap = free_heaps > PERSIA_FREE_HEAP_CAP;
+    if !pressured && !over_free_cap && (f.budget == 0 || f.used < f.target()) {
+        return false;
+    }
+    let now = crate::host::now_ms();
+    let idle_ms = if pressured { PERSIA_PRESSURE_IDLE_MS } else { PERSIA_SPARE_IDLE_MS };
+    let keep = if pressured || over_free_cap { 0 } else { 1 };
+    let mut to_release = Vec::new();
+    for kind in CARD_KINDS {
+        let mut pool = pool(kind);
+        if !pressured && !pool.growth.allowed(now) {
+            continue;
+        }
+        let ages: Vec<Option<u64>> = pool
+            .heaps
+            .iter()
+            .map(|h| h.as_ref().filter(|h| h.empty()).and_then(|h| h.empty_since))
+            .collect();
+        for idx in persia_trim_idle_indices(&ages, now, idle_ms, keep) {
+            if let Some(h) = pool.heaps[idx].take() {
+                to_release.push((kind, h));
+            }
+        }
+    }
+    if pressured {
+        let mut pool = pool(Kind::Upload);
+        let ages: Vec<Option<u64>> = pool
+            .heaps
+            .iter()
+            .map(|h| h.as_ref().filter(|h| h.empty()).and_then(|h| h.empty_since))
+            .collect();
+        for idx in persia_trim_idle_indices(&ages, now, PERSIA_UPLOAD_IDLE_MS, 1) {
+            if let Some(h) = pool.heaps[idx].take() {
+                to_release.push((Kind::Upload, h));
+            }
+        }
+    }
+    let released_any = !to_release.is_empty();
+    for (kind, spare) in to_release {
+        release(kind, Some(spare));
+    }
+    released_any
+}
+
 /// Releases cold, fully empty DEFAULT heaps under local memory pressure.
 /// The pool lock covers the age check and removal, so a racing allocation
 /// either gets the heap and clears its age or searches for another one.
 pub(crate) fn trim_idle_card_spare() {
     let Some(f) = crate::cardmem::figures() else { return };
+    if crate::profile::is_persia() && trim_persia_free_heaps(f) {
+        return;
+    }
     let Some(idle_ms) = card_spare_idle_ms(f, crate::cardmem::tight_budget()) else { return };
     let now = crate::host::now_ms();
     let released = CARD_KINDS.map(|kind| {
@@ -1054,6 +1149,20 @@ mod tests {
         assert_eq!(heap_size_for(0), HEAP);
         assert!(SMALL_CARD_HEAP >= 2 * MOST);
         assert_eq!(SMALL_CARD_HEAP % STEP, 0);
+        assert_eq!(heap_size_for_profile(6 << 30, true), PERSIA_CARD_HEAP);
+        assert_eq!(heap_size_for_profile(6 << 30, false), SMALL_CARD_HEAP);
+        assert_eq!(PERSIA_CARD_HEAP, MOST);
+    }
+
+    #[test]
+    fn persia_idle_heap_reclaimer_drains_cold_heaps_and_keeps_warmest() {
+        let ages = [Some(1_000), None, Some(4_500), Some(2_000)];
+        // Keeping 1 newest warm (4_500) at now=5_000, idle_ms=1_500 reaps indices 0 and 3.
+        assert_eq!(persia_trim_idle_indices(&ages, 5_000, 1_500, 1), vec![3, 0]);
+        // Keeping 0 under pressure at idle_ms=300 reaps all three empty heaps.
+        assert_eq!(persia_trim_idle_indices(&ages, 5_000, 300, 0), vec![2, 3, 0]);
+        // Only one empty heap when keep=1 retains it.
+        assert!(persia_trim_idle_indices(&[None, Some(1_000), None], 5_000, 1_500, 1).is_empty());
     }
 }
 

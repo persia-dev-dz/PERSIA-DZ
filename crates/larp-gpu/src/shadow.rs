@@ -318,18 +318,71 @@ pub(crate) fn card_hash_bytes(size: u64) -> u64 {
     (size / PIECE as u64 + 2) * 16
 }
 
+fn parse_persia_copy_ring(raw: Option<&str>, persia_active: bool) -> bool {
+    match raw.map(str::trim) {
+        Some("0" | "off" | "false" | "OFF" | "FALSE") => false,
+        Some("1" | "on" | "true" | "ON" | "TRUE") => true,
+        _ => persia_active,
+    }
+}
+
+fn persia_copy_ring_enabled() -> bool {
+    static RAW: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let raw = RAW.get_or_init(|| std::env::var("LARP_PERSIA_COPY_RING").ok());
+    parse_persia_copy_ring(raw.as_deref(), crate::profile::is_persia())
+}
+
+const PERSIA_COPIES_NORMAL_CAP: u64 = 256 << 20;
+const PERSIA_COPIES_PRESSURE_CAP: u64 = 128 << 20;
+
+pub(crate) fn persia_copies_limit() -> u64 {
+    persia_copies_limit_for(
+        crate::profile::is_persia(),
+        persia_copy_ring_enabled(),
+        crate::cardmem::persia_pressured(),
+    )
+}
+
+fn persia_copies_limit_for(persia: bool, copy_ring: bool, pressured: bool) -> u64 {
+    if !persia || !copy_ring {
+        return CARD_MOST;
+    }
+    if pressured {
+        PERSIA_COPIES_PRESSURE_CAP
+    } else {
+        PERSIA_COPIES_NORMAL_CAP
+    }
+}
+
+fn effective_copy_cap(base_cap: u64, persia: bool, copy_ring: bool) -> u64 {
+    if persia && copy_ring {
+        base_cap.min(persia_copies_limit_for(persia, copy_ring, crate::cardmem::persia_pressured()))
+    } else {
+        base_cap
+    }
+}
+
 /// A buffer of `size` bytes in the card's memory for a title buffer's
 /// copy, if the copy is to be there: the size is at least [`CARD_LEAST`]
 /// and below 1 GiB (the compare counts in 32 bits), and the
 /// host has what it takes (`Host::card_ready`).
 fn card_for(size: u64, spilled: &mut bool) -> Option<ID3D12Resource> {
-    let (least, most) = (CARD_LEAST, CARD_MOST);
+    let persia = crate::profile::is_persia();
+    let copy_ring = persia_copy_ring_enabled();
+    let (least, most) = (CARD_LEAST, effective_copy_cap(CARD_MOST, persia, copy_ring));
     if size < least || size >= 1 << 30 {
         return None;
     }
     let host = host()?;
     if !host.card_ready() {
         return None;
+    }
+    if persia && copy_ring {
+        let total_copies = crate::hostmem::pool_card_bytes(crate::hostmem::Pool::Copies);
+        if total_copies.saturating_add(size) > most {
+            *spilled = true;
+            return None;
+        }
     }
     // Only while the card has room by the layer's budget
     // (`crate::cardmem::may_place`), and [`CARD_MOST`] at most.
@@ -2048,18 +2101,47 @@ pub(crate) fn window_use() -> [u64; 7] {
 /// The next read of that memory makes a new copy and copies the window
 /// again. Called before a submission starts, by the thread that submits.
 pub(crate) fn let_go_idle() {
-    const IDLE_FRAMES: u64 = 4;
-    let_go_idle_with(
+    crate::ownedslab::trim_tail_if_over_cap();
+    let persia = crate::profile::is_persia() && persia_copy_ring_enabled();
+    let total_copies = if persia {
+        crate::hostmem::pool_card_bytes(crate::hostmem::Pool::Copies)
+    } else {
+        0
+    };
+    let cap = persia_copies_limit();
+    let pressured = persia && crate::cardmem::persia_pressured();
+    let persia_over = persia && (pressured || total_copies > cap);
+    let min_frames = if persia_over { 2 } else { 4 };
+    let max_retire = if pressured {
+        None
+    } else if persia && total_copies > cap {
+        Some(total_copies.saturating_sub(cap.saturating_sub(32 << 20)))
+    } else {
+        None
+    };
+    let_go_idle_with_lru(
         &LOOSE,
         &CARDED,
         crate::host::sample_shadow_ram,
-        |s, idle_ms| {
+        |s, ram_idle_ms| {
+            let idle_ms = if persia_over {
+                ram_idle_ms.min(if pressured { 0 } else { 250 })
+            } else {
+                ram_idle_ms
+            };
             // A window of memory the GPU owns holds its bytes alone: kept.
-            !s.owned && crate::host::long_ago(s.used.load(Ordering::Relaxed), idle_ms, IDLE_FRAMES)
+            !s.owned && crate::host::long_ago(s.used.load(Ordering::Relaxed), idle_ms, min_frames)
         },
-        |s, idle_ms| {
+        persia_over.then_some(|s: &Shadow| (s.used.load(Ordering::Relaxed), s.len)),
+        max_retire,
+        |s, ram_idle_ms| {
+            let idle_ms = if persia_over {
+                ram_idle_ms.min(if pressured { 0 } else { 250 })
+            } else {
+                ram_idle_ms
+            };
             !s.owned
-                && crate::host::long_ago(s.used.load(Ordering::Relaxed), idle_ms, IDLE_FRAMES)
+                && crate::host::long_ago(s.used.load(Ordering::Relaxed), idle_ms, min_frames)
                 && crate::host::references(&s.buffer) == 1
                 // An off-grid descriptor can keep just an alias alive.
                 && s.lines.as_ref().is_none_or(|lines| {
@@ -2092,6 +2174,28 @@ fn let_go_idle_with<T>(
     idle: impl Fn(&T, u64) -> bool,
     retire: impl FnOnce(Vec<Arc<T>>),
 ) {
+    let_go_idle_with_lru(
+        loose,
+        carded,
+        sample,
+        pre_idle,
+        None::<fn(&T) -> (u64, u64)>,
+        None,
+        idle,
+        retire,
+    );
+}
+
+fn let_go_idle_with_lru<T>(
+    loose: &RwLock<BTreeMap<(u64, u64), Arc<T>>>,
+    carded: &Mutex<Vec<std::sync::Weak<T>>>,
+    sample: impl FnOnce(bool) -> Option<u64>,
+    pre_idle: impl Fn(&T, u64) -> bool,
+    lru_metrics: Option<impl Fn(&T) -> (u64, u64)>,
+    max_retire_bytes: Option<u64>,
+    idle: impl Fn(&T, u64) -> bool,
+    retire: impl FnOnce(Vec<Arc<T>>),
+) {
     // Only a hint for sampling. Even an empty sweep can reopen the optional
     // RAM floor gate. Never hold a window lock across the system query.
     let have_windows = !loose.read().unwrap_or_else(|e| e.into_inner()).is_empty();
@@ -2103,29 +2207,42 @@ fn let_go_idle_with<T>(
     // Pre-filter under the shared read lock so active sweeps never stall
     // recording threads on `LOOSE.write()` when zero windows are eligible,
     // and only candidate keys are re-verified under the exclusive write lock.
-    let candidates: Vec<_> = {
+    let mut candidates: Vec<((u64, u64), u64, u64)> = {
         let map = loose.read().unwrap_or_else(|e| e.into_inner());
         map.iter()
             .filter(|(_, s)| Arc::strong_count(s) == 1 && pre_idle(s, idle_ms))
-            .map(|(key, _)| *key)
+            .map(|(key, s)| {
+                let (used, len) = lru_metrics.as_ref().map_or((0, 0), |f| f(s));
+                (*key, used, len)
+            })
             .collect()
     };
+    if lru_metrics.is_some() {
+        // Least-recently-used windows first so active driving scenes keep warm copies.
+        candidates.sort_by_key(|&(_, used, _)| used);
+    }
     let gone: Vec<_> = if candidates.is_empty() {
         Vec::new()
     } else {
         // Held from the look to the removal: `loose` hands a copy out
         // under the same lock, so none is handed out in between.
         let mut map = loose.write().unwrap_or_else(|e| e.into_inner());
-        candidates
-            .into_iter()
-            .filter_map(|key| {
-                if map.get(&key).is_some_and(|s| Arc::strong_count(s) == 1 && idle(s, idle_ms)) {
-                    map.remove(&key)
-                } else {
-                    None
-                }
-            })
-            .collect()
+        let mut retired_bytes = 0u64;
+        let mut out = Vec::new();
+        for (key, _, hint_len) in candidates {
+            if let Some(budget) = max_retire_bytes
+                && retired_bytes >= budget
+            {
+                break;
+            }
+            if map.get(&key).is_some_and(|s| Arc::strong_count(s) == 1 && idle(s, idle_ms))
+                && let Some(removed) = map.remove(&key)
+            {
+                retired_bytes = retired_bytes.saturating_add(hint_len);
+                out.push(removed);
+            }
+        }
+        out
     };
     if !gone.is_empty() {
         retire(gone);
@@ -7526,5 +7643,52 @@ mod wide_chunk_tests {
             .expect("worker pool hung on follow-up batch after panic");
         handle2.join().expect("follow-up wrapper thread failed");
         assert_eq!(after.load(Ordering::Relaxed), 16);
+    }
+
+    #[test]
+    fn persia_copy_ring_tightens_cap() {
+        use super::{
+            CARD_MOST, PERSIA_COPIES_NORMAL_CAP, PERSIA_COPIES_PRESSURE_CAP, effective_copy_cap,
+            parse_persia_copy_ring, persia_copies_limit_for,
+        };
+        assert_eq!(effective_copy_cap(CARD_MOST, false, true), CARD_MOST);
+        assert_eq!(persia_copies_limit_for(true, true, false), PERSIA_COPIES_NORMAL_CAP);
+        assert_eq!(persia_copies_limit_for(true, true, true), PERSIA_COPIES_PRESSURE_CAP);
+        assert_eq!(effective_copy_cap(CARD_MOST, true, false), CARD_MOST);
+        assert!(!parse_persia_copy_ring(None, false));
+        assert!(parse_persia_copy_ring(None, true));
+        assert!(!parse_persia_copy_ring(Some("0"), true));
+    }
+
+    #[test]
+    fn persia_let_go_idle_evicts_oldest_first_and_respects_budget() {
+        use super::let_go_idle_with_lru;
+        use std::collections::BTreeMap;
+        use std::sync::{Mutex, RwLock};
+        struct Item {
+            id: u64,
+            used: u64,
+            len: u64,
+        }
+        let loose = RwLock::new(BTreeMap::from([
+            ((10, 100), Arc::new(Item { id: 1, used: 300, len: 64 << 20 })),
+            ((20, 100), Arc::new(Item { id: 2, used: 100, len: 64 << 20 })),
+            ((30, 100), Arc::new(Item { id: 3, used: 200, len: 64 << 20 })),
+        ]));
+        let carded = Mutex::new(Vec::new());
+        let mut retired_ids = Vec::new();
+        let_go_idle_with_lru(
+            &loose,
+            &carded,
+            |_| Some(0),
+            |_, _| true,
+            Some(|s: &Item| (s.used, s.len)),
+            Some(96 << 20),
+            |_, _| true,
+            |gone| retired_ids.extend(gone.into_iter().map(|g| g.id)),
+        );
+        // Oldest (`id=2`, used=100) then next (`id=3`, used=200) exceed 96 MiB, leaving warmest (`id=1`).
+        assert_eq!(retired_ids, vec![2, 3]);
+        assert!(loose.read().unwrap().contains_key(&(10, 100)));
     }
 }

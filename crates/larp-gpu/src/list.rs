@@ -1897,6 +1897,12 @@ extern "system" fn clear_rtv(
     // SAFETY: an open list, a fresh view of a live texture.
     unsafe {
         uses(list, record.resource, RENDER_TARGET);
+        if persia_discard_rt_enabled() && rects.is_none() {
+            let d = texture.GetDesc();
+            if should_discard_before_clear(true, true, d.MipLevels, d.DepthOrArraySize, true) {
+                list.list.DiscardResource(&*texture, None);
+            }
+        }
         list.list.ClearRenderTargetView(rtv, color, rects);
     }
 }
@@ -1951,6 +1957,12 @@ extern "system" fn clear_dsv(
     list.bump_indirect_epoch();
     // SAFETY: an open list, a fresh view of a live texture.
     unsafe {
+        if persia_discard_rt_enabled() && rects.is_none() && (flags & 3) == 3 {
+            let d = texture.GetDesc();
+            if should_discard_before_clear(true, true, d.MipLevels, d.DepthOrArraySize, true) {
+                list.list.DiscardResource(&*texture, None);
+            }
+        }
         list.list
             .ClearDepthStencilView(dsv, D3D12_CLEAR_FLAGS(flags as i32 & 3), depth, stencil, rects)
     };
@@ -3223,3 +3235,43 @@ pub(crate) fn submitted_as(this: This) -> This {
 
 #[cfg(test)]
 mod wait_tests;
+
+fn parse_persia_discard_rt(raw: Option<&str>, _persia_active: bool) -> bool {
+    matches!(raw.map(str::trim), Some("1" | "on" | "true" | "ON" | "TRUE"))
+}
+
+fn persia_discard_rt_enabled() -> bool {
+    static RAW: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let raw = RAW.get_or_init(|| std::env::var("LARP_PERSIA_DISCARD_RT").ok());
+    parse_persia_discard_rt(raw.as_deref(), crate::profile::is_persia())
+}
+
+fn should_discard_before_clear(
+    enabled: bool,
+    rects_empty: bool,
+    mip_levels: u16,
+    array_size: u16,
+    full_clear_flags: bool,
+) -> bool {
+    enabled && rects_empty && mip_levels == 1 && array_size == 1 && full_clear_flags
+}
+
+#[cfg(test)]
+mod discard_tests {
+    #[test]
+    fn discard_resource_guards_partial_rects_mips_and_flags() {
+        use super::{parse_persia_discard_rt, should_discard_before_clear};
+        // Default OFF in production (opt-in only).
+        assert!(!parse_persia_discard_rt(None, false));
+        assert!(!parse_persia_discard_rt(None, true));
+        assert!(parse_persia_discard_rt(Some("1"), true));
+        assert!(!parse_persia_discard_rt(Some("0"), true));
+
+        assert!(should_discard_before_clear(true, true, 1, 1, true));
+        assert!(!should_discard_before_clear(false, true, 1, 1, true));
+        assert!(!should_discard_before_clear(true, false, 1, 1, true));
+        assert!(!should_discard_before_clear(true, true, 2, 1, true));
+        assert!(!should_discard_before_clear(true, true, 1, 6, true));
+        assert!(!should_discard_before_clear(true, true, 1, 1, false));
+    }
+}

@@ -101,12 +101,37 @@ const BLOCK: u64 = 64 << 20;
 const BLOCK_COMPACT: u64 = 32 << 20;
 const BLOCK_STREAMING: u64 = 128 << 20;
 
+fn parse_persia_pool_32mb(raw: Option<&str>, persia_active: bool) -> bool {
+    match raw.map(str::trim) {
+        Some("0" | "off" | "false" | "OFF" | "FALSE") => false,
+        Some("1" | "on" | "true" | "ON" | "TRUE") => true,
+        _ => persia_active,
+    }
+}
+
+fn persia_pool_32mb_enabled() -> bool {
+    static RAW: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let raw = RAW.get_or_init(|| std::env::var("LARP_PERSIA_POOL_32MB").ok());
+    parse_persia_pool_32mb(raw.as_deref(), crate::profile::is_persia())
+}
+
 fn select_block_size(override_mb: Option<&str>, figures: Option<crate::cardmem::Figures>) -> u64 {
+    select_block_size_with_pool(override_mb, figures, persia_pool_32mb_enabled())
+}
+
+fn select_block_size_with_pool(
+    override_mb: Option<&str>,
+    figures: Option<crate::cardmem::Figures>,
+    pool_32mb: bool,
+) -> u64 {
     if let Some(raw) = override_mb
         && let Ok(mb) = raw.trim().parse::<u64>()
         && (8..=256).contains(&mb)
     {
         return mb << 20;
+    }
+    if pool_32mb {
+        return BLOCK_COMPACT;
     }
     match figures {
         Some(f) if f.budget < 10 << 30 || f.target().saturating_sub(f.used) < 4 << 30 => {
@@ -316,6 +341,31 @@ pub(crate) fn compaction_wanted(heaps: u64, taken: u64, block: u64, card_over: b
     block != 0 && free >= block * COMPACT_SLACK_BLOCKS && (card_over || free * 4 >= heaps)
 }
 
+/// Profile-aware compaction predicate: under `PERSIA_6GB_16GB`, reclaims
+/// stranded texture heap slack starting at 2 blocks (or 1 block under pressure)
+/// instead of waiting for 3+ blocks and 25% fragmentation.
+pub(crate) fn compaction_wanted_for(
+    heaps: u64,
+    taken: u64,
+    block: u64,
+    card_over: bool,
+    persia: bool,
+    pressured: bool,
+) -> bool {
+    if !persia {
+        return compaction_wanted(heaps, taken, block, card_over);
+    }
+    if block == 0 {
+        return false;
+    }
+    let free = heaps.saturating_sub(taken);
+    if pressured || card_over {
+        free >= block
+    } else {
+        free >= block * 2 || compaction_wanted(heaps, taken, block, false)
+    }
+}
+
 /// [`compaction_wanted`]'s free space, in heaps. (LarpCity PR #5691.)
 const COMPACT_SLACK_BLOCKS: u64 = 3;
 
@@ -413,6 +463,17 @@ mod tests {
         // The allocator's own slack is never moved for.
         assert!(!super::compaction_wanted(40 * B, 38 * B, B, true));
         assert!(!super::compaction_wanted(10 * B, 0, 0, true));
+    }
+
+    #[test]
+    fn persia_compaction_reclaims_smaller_slack_early() {
+        const B: u64 = 32 << 20;
+        // Standard path stays conservative below 3 blocks.
+        assert!(!super::compaction_wanted_for(40 * B, 38 * B, B, false, false, false));
+        // Persia compacts at >= 2 blocks normally and >= 1 block under pressure.
+        assert!(super::compaction_wanted_for(40 * B, 38 * B, B, false, true, false));
+        assert!(!super::compaction_wanted_for(40 * B, 39 * B, B, false, true, false));
+        assert!(super::compaction_wanted_for(40 * B, 39 * B, B, false, true, true));
     }
 
     unsafe extern "C" {
@@ -535,5 +596,11 @@ mod tests {
         assert_eq!(select_block_size(Some("auto"), None), BLOCK);
         assert_eq!(select_block_size(Some("7"), small), BLOCK_COMPACT);
         assert_eq!(select_block_size(Some("257"), roomy), BLOCK_STREAMING);
+
+        assert!(!super::parse_persia_pool_32mb(None, false));
+        assert!(super::parse_persia_pool_32mb(None, true));
+        assert!(!super::parse_persia_pool_32mb(Some("0"), true));
+        assert_eq!(super::select_block_size_with_pool(None, roomy, true), BLOCK_COMPACT);
+        assert_eq!(super::select_block_size_with_pool(Some("64"), roomy, true), 64 << 20);
     }
 }

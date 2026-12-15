@@ -582,6 +582,21 @@ fn streaming_workers(base: usize, parallelism: usize, ecores: usize) -> usize {
     }
 }
 
+/// Profile-aware primary streaming worker count: on `PERSIA_6GB_16GB` with a
+/// 6C/12T non-hybrid CPU, allow up to 3 primary workers so high-speed driving
+/// road/tree streaming never stalls behind 2 busy BCPack decodes.
+fn streaming_workers_for(base: usize, parallelism: usize, ecores: usize, persia: bool) -> usize {
+    if persia && ecores < 4 && parallelism <= 12 {
+        base.min(3)
+    } else {
+        streaming_workers(base, parallelism, ecores)
+    }
+}
+
+fn burst_threshold_for(started: usize, persia: bool) -> usize {
+    if persia { started.max(3) } else { (started * 2).max(4) }
+}
+
 /// Low-priority overflow workers on smaller non-hybrid CPUs (<=12 threads,
 /// e.g. 6C/12T) where `streaming_workers` caps primary workers to 2. They stay
 /// asleep during light streaming and only assist during
@@ -649,6 +664,7 @@ fn scheduler() -> Option<&'static Scheduler> {
         });
         let parallelism = std::thread::available_parallelism().map_or(4, |n| n.get());
         let ecores = crate::modules::placement::background_ecores_count();
+        let persia = larp_gpu::profile::is_persia();
         let explicit = std::env::var("LARP_DSTORAGE_WORKERS")
             .or_else(|_| std::env::var("DARNER_DSTORAGE_WORKERS"))
             .ok()
@@ -657,7 +673,7 @@ fn scheduler() -> Option<&'static Scheduler> {
             Some(n) => (n.clamp(1, 64), 0),
             None => {
                 let base = dstorage_workers_for(total_ram_gib(), parallelism);
-                let primary = streaming_workers(base, parallelism, ecores);
+                let primary = streaming_workers_for(base, parallelism, ecores, persia);
                 (primary, burst_workers_for(base, primary, ecores))
             }
         };
@@ -669,7 +685,7 @@ fn scheduler() -> Option<&'static Scheduler> {
                 .name(name)
                 .spawn(move || {
                     READER_SLOT.set(reader);
-                    work(scheduler, helper, reader.0 < 2);
+                    work(scheduler, helper, reader.0 < workers);
                 })
                 .is_ok();
             slot += usize::from(started);
@@ -678,7 +694,7 @@ fn scheduler() -> Option<&'static Scheduler> {
         {
             let mut lanes = scheduler.lock();
             lanes.primary_workers = started;
-            lanes.burst_threshold = (burst_started > 0).then_some((started * 2).max(4));
+            lanes.burst_threshold = (burst_started > 0).then_some(burst_threshold_for(started, persia));
         }
         tracing::info!(
             workers = started,
@@ -2109,6 +2125,11 @@ mod queue_tests {
         assert_eq!(burst_workers_for(12, 2, 0), 2);
         assert_eq!(burst_workers_for(12, 12, 0), 0);
         assert_eq!(burst_workers_for(12, 4, 4), 0);
+        assert_eq!(streaming_workers_for(4, 12, 0, false), 2);
+        assert_eq!(streaming_workers_for(4, 12, 0, true), 3);
+        assert_eq!(streaming_workers_for(2, 12, 0, true), 2);
+        assert_eq!(burst_threshold_for(2, false), 4);
+        assert_eq!(burst_threshold_for(3, true), 3);
 
         let mut lanes = test_lanes(STAGING);
         lanes.lanes.insert(1, Lane::new(0, 16)); // Normal

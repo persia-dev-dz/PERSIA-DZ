@@ -181,8 +181,75 @@ fn resolved_scale(scale: f32, console: Console, upscaler: u32, output: Option<(u
 fn asked_for() -> u64 {
     let upscaler = asked_upscaler();
     let scale = f32::from_bits(ASKED_SCALE.load(Relaxed));
-    let scale = resolved_scale(scale, crate::console::current(), upscaler, BUDGETED_OUTPUT.get().copied());
+    let mut scale = resolved_scale(scale, crate::console::current(), upscaler, BUDGETED_OUTPUT.get().copied());
+    if persia_drs_enabled() {
+        scale = drs_clamped_scale(scale);
+    }
     u64::from(scale.to_bits()) | u64::from(upscaler) << UPSCALER_SHIFT
+}
+
+fn parse_persia_drs(raw: Option<&str>) -> bool {
+    matches!(raw.map(str::trim), Some("1" | "on" | "true" | "ON" | "TRUE"))
+}
+
+fn persia_drs_enabled() -> bool {
+    static RAW: OnceLock<Option<String>> = OnceLock::new();
+    let raw = RAW.get_or_init(|| std::env::var("LARP_PERSIA_DRS").ok());
+    crate::profile::is_persia() && parse_persia_drs(raw.as_deref())
+}
+
+struct DrsController {
+    scale: f32,
+    cooldown: u32,
+}
+
+impl DrsController {
+    const TARGET_HIGH_US: u64 = 36_000;
+    const TARGET_LOW_US: u64 = 28_500;
+    const STEP: f32 = 0.03;
+    const MIN_SCALE: f32 = 0.45;
+    const COOLDOWN_FRAMES: u32 = 30;
+
+    const fn new() -> Self {
+        Self { scale: 1.0, cooldown: 0 }
+    }
+
+    fn step(&mut self, frame_us: u64, base_scale: f32) -> f32 {
+        let max_scale = base_scale.max(Self::MIN_SCALE);
+        self.scale = self.scale.clamp(Self::MIN_SCALE, max_scale);
+        if self.cooldown > 0 {
+            self.cooldown -= 1;
+            return self.scale;
+        }
+        if frame_us > Self::TARGET_HIGH_US && self.scale > Self::MIN_SCALE {
+            self.scale = (self.scale - Self::STEP).max(Self::MIN_SCALE);
+            self.cooldown = Self::COOLDOWN_FRAMES;
+        } else if frame_us > 0 && frame_us < Self::TARGET_LOW_US && self.scale < max_scale {
+            self.scale = (self.scale + Self::STEP).min(max_scale);
+            self.cooldown = Self::COOLDOWN_FRAMES;
+        }
+        self.scale
+    }
+}
+
+static DRS_STATE: std::sync::Mutex<DrsController> = std::sync::Mutex::new(DrsController::new());
+static DRS_SCALE_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000);
+
+fn drs_clamped_scale(base_scale: f32) -> f32 {
+    let drs = f32::from_bits(DRS_SCALE_BITS.load(Relaxed));
+    drs.clamp(DrsController::MIN_SCALE, base_scale.max(DrsController::MIN_SCALE))
+}
+
+/// Steps closed-loop dynamic resolution scaling when `LARP_PERSIA_DRS=1` (opt-in, default `0`).
+pub(crate) fn step_drs(frame_us: u64) {
+    if !persia_drs_enabled() {
+        return;
+    }
+    let base = f32::from_bits(ASKED_SCALE.load(Relaxed));
+    if let Ok(mut ctrl) = DRS_STATE.try_lock() {
+        let next = ctrl.step(frame_us, base);
+        DRS_SCALE_BITS.store(next.to_bits(), Relaxed);
+    }
 }
 
 fn native_fallback(taken: u64) -> bool {
@@ -2409,5 +2476,22 @@ mod tests {
                 assert_eq!(perf_quality(width as f32 / output as f32), expected, "{output} at {scale}");
             }
         }
+    }
+
+    #[test]
+    fn persia_drs_hysteresis_and_opt_in_defaults() {
+        use super::{DrsController, parse_persia_drs};
+        assert!(!parse_persia_drs(None));
+        assert!(!parse_persia_drs(Some("0")));
+        assert!(parse_persia_drs(Some("1")));
+
+        let mut drs = DrsController::new();
+        assert!((drs.step(45_000, 0.58) - 0.55).abs() < 1e-4);
+        assert!((drs.step(45_000, 0.58) - 0.55).abs() < 1e-4);
+        for _ in 0..30 {
+            let _ = drs.step(33_000, 0.58);
+        }
+        assert!((drs.step(33_000, 0.58) - 0.55).abs() < 1e-4);
+        assert!((drs.step(24_000, 0.58) - 0.58).abs() < 1e-4);
     }
 }

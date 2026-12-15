@@ -930,14 +930,17 @@ fn try_layout(
         // 25.9 -> 7.7 fps without it, 26.5 -> 18-20 fps with it). Keep it at HIGH, as
         // LarpCity does since v1.3.1-rc.2 (`LARP_RESIDENCY_ALIAS_POOL`, default on, `0`
         // turns it off).
-        if alias_pool_high()
-            && let Ok(dev1) = host.device.cast::<ID3D12Device1>()
-            && let Ok(pageable) = heap.cast::<ID3D12Pageable>()
-        {
-            let objects = [Some(pageable)];
-            let priorities = [D3D12_RESIDENCY_PRIORITY_HIGH];
-            // SAFETY: single valid heap pageable and matching priority pointer.
-            let _ = unsafe { dev1.SetResidencyPriority(1, objects.as_ptr(), priorities.as_ptr()) };
+        if alias_pool_high() {
+            if let Ok(dev1) = host.device.cast::<ID3D12Device1>()
+                && let Ok(pageable) = heap.cast::<ID3D12Pageable>()
+            {
+                let objects = [Some(pageable)];
+                let priorities = [D3D12_RESIDENCY_PRIORITY_HIGH];
+                // SAFETY: single valid heap pageable and matching priority pointer.
+                let _ = unsafe { dev1.SetResidencyPriority(1, objects.as_ptr(), priorities.as_ptr()) };
+            }
+        } else {
+            crate::residency::set_heap_priority(&host.device, &heap, D3D12_RESIDENCY_PRIORITY_HIGH);
         }
         held += desc.SizeInBytes;
         heaps.push(heap);

@@ -2303,17 +2303,39 @@ static CREATED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// with nothing counted yet and waited the whole half second, 2.5 s of
 /// waiting in every frame in which pipelines were being made (several runs:
 /// "2504 ms waiting for pipelines" in each such frame).
+const PERSIA_WAIT_BUDGET: Duration = Duration::from_millis(8);
+
+fn parse_pipeline_wait_budget(raw: Option<&str>, persia: bool) -> Duration {
+    if let Some(v) = raw
+        && let Ok(ms) = v.trim().parse::<u64>()
+    {
+        return if ms == 0 { Duration::MAX } else { Duration::from_millis(ms) };
+    }
+    if persia { PERSIA_WAIT_BUDGET } else { WAIT_BUDGET }
+}
+
+fn pipeline_wait_budget() -> Duration {
+    static RAW: OnceLock<Option<String>> = OnceLock::new();
+    let raw = RAW.get_or_init(|| {
+        std::env::var("LARP_PIPELINE_WAIT_MS")
+            .ok()
+            .or_else(|| std::env::var("LARP_PERSIA_PSO_WAIT").ok())
+    });
+    parse_pipeline_wait_budget(raw.as_deref(), crate::profile::is_persia())
+}
+
 fn wait(p: &Pending, frame: u64) {
     let _zone = larp_tracy::zone!("pipeline: wait in the frame's budget");
     // The frame the budget belongs to, and what was waited of it (or is
     // taken by a thread waiting now).
     static SPENT: Mutex<(u64, Duration)> = Mutex::new((u64::MAX, Duration::ZERO));
+    let budget = pipeline_wait_budget();
     let left = {
         let mut spent = SPENT.lock().unwrap_or_else(|e| e.into_inner());
         if spent.0 != frame {
             *spent = (frame, Duration::ZERO);
         }
-        let left = WAIT_BUDGET.saturating_sub(spent.1);
+        let left = budget.saturating_sub(spent.1);
         spent.1 += left;
         left
     };
@@ -4596,5 +4618,13 @@ mod tests {
         assert!(!headroom_allows_preload(Some((3 * GIB, 8 * GIB)), PRELOAD_UNSEEN_FLOOR_BYTES));
         assert!(!headroom_allows_preload(Some((8 * GIB, 3 * GIB)), PRELOAD_UNSEEN_FLOOR_BYTES));
         assert!(headroom_allows_preload(None, PRELOAD_UNSEEN_FLOOR_BYTES));
+    }
+
+    #[test]
+    fn persia_pipeline_wait_budget_defaults_to_8ms() {
+        assert_eq!(parse_pipeline_wait_budget(None, false), WAIT_BUDGET);
+        assert_eq!(parse_pipeline_wait_budget(None, true), PERSIA_WAIT_BUDGET);
+        assert_eq!(parse_pipeline_wait_budget(Some("0"), true), Duration::MAX);
+        assert_eq!(parse_pipeline_wait_budget(Some("12"), true), Duration::from_millis(12));
     }
 }

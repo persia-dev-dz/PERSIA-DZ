@@ -123,7 +123,12 @@ impl Figures {
     /// of it, at least [`MARGIN_LEAST`].
     /// (LarpCity PR #5691.)
     pub(crate) fn target(&self) -> u64 {
-        self.budget.saturating_sub((self.budget / 32).max(MARGIN_LEAST))
+        self.target_for(crate::profile::is_persia())
+    }
+
+    pub(crate) fn target_for(&self, persia: bool) -> u64 {
+        let min_margin = if persia { PERSIA_MARGIN_LEAST } else { MARGIN_LEAST };
+        self.budget.saturating_sub((self.budget / 32).max(min_margin))
     }
 
     /// Respect a lower launch budget. A zero DXGI budget gives no usable limit.
@@ -159,6 +164,29 @@ impl Figures {
 /// room.)
 /// (LarpCity PR #5691.)
 const MARGIN_LEAST: u64 = 160 << 20;
+/// Persia target headroom on 6 GB VRAM: leaves ~450 MiB under DXGI budget (`~4.65 GiB` on `5.1 GiB`)
+/// so high-speed streaming bursts absorb in fast local GDDR6 rather than PCIe `shared` RAM.
+const PERSIA_MARGIN_LEAST: u64 = 450 << 20;
+const PERSIA_SHARED_PRESSURE_BYTES: u64 = 192 << 20;
+
+static SHARED_USED: AtomicU64 = AtomicU64::new(0);
+
+/// Latest sampled DXGI non-local (`shared` system RAM) card spillover in bytes.
+pub(crate) fn shared_spill_bytes() -> u64 {
+    SHARED_USED.load(Relaxed)
+}
+
+/// Returns `true` when `PERSIA_6GB_16GB` is active and either local VRAM is at/past
+/// its 450 MiB headroom target or `shared` system-RAM spillover exceeds 192 MiB.
+pub(crate) fn persia_pressured() -> bool {
+    if !crate::profile::is_persia() {
+        return false;
+    }
+    if shared_spill_bytes() > PERSIA_SHARED_PRESSURE_BYTES {
+        return true;
+    }
+    figures().is_some_and(|f| f.budget != 0 && f.used >= f.target())
+}
 /// The bounds of [`Figures::reserve`].
 const RESERVE_LEAST: u64 = 256 << 20;
 const RESERVE_MOST: u64 = 1 << 30;
@@ -205,10 +233,13 @@ fn refresh_look(l: &mut Look) {
 /// Sample after a large allocation without resetting this frame's placement accounting.
 pub(crate) fn fresh_figures() -> Option<Figures> {
     let asked = ASKED.load(Relaxed);
-    crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, ..]| Figures {
-        budget: if asked == 0 { system } else { system.min(asked) },
-        system,
-        used,
+    crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, _nl_budget, non_local]| {
+        SHARED_USED.store(non_local, Relaxed);
+        Figures {
+            budget: if asked == 0 { system } else { system.min(asked) },
+            system,
+            used,
+        }
     })
 }
 
@@ -257,7 +288,11 @@ pub fn texture_drop() -> u32 {
 /// (LarpCity PR #5691.)
 pub fn band_drop(band: u32) -> u32 {
     BAND_CALLS.fetch_add(1, Relaxed);
-    texture_drop().max(adaptive_drop(PRESSURE_LEVEL.load(Relaxed) as u32, band))
+    texture_drop().max(adaptive_drop_for(
+        PRESSURE_LEVEL.load(Relaxed) as u32,
+        band,
+        crate::profile::is_persia(),
+    ))
 }
 
 /// Bands chosen since the start, for the pressure's periodic line.
@@ -275,7 +310,16 @@ static BAND_CALLS: AtomicU64 = AtomicU64::new(0);
 /// | 3     | 2               | 1      | 1             |
 /// | 4     | 2               | 2      | 2             |
 /// (LarpCity PR #5691.)
+#[allow(dead_code)]
 pub(crate) fn adaptive_drop(level: u32, band: u32) -> u32 {
+    adaptive_drop_for(level, band, false)
+}
+
+pub(crate) fn adaptive_drop_for(level: u32, band: u32, persia: bool) -> u32 {
+    // Preserve foreground, player vehicle, road surfaces, signage, and near-to-mid trees (`band >= 2`).
+    if persia && band >= 2 {
+        return 0;
+    }
     let far = band <= 1;
     match level {
         0 => 0,
@@ -923,6 +967,18 @@ mod tests {
         assert_eq!((0..=3).map(|b| adaptive_drop(2, b)).collect::<Vec<_>>(), [1, 1, 1, 0]);
         assert_eq!((0..=3).map(|b| adaptive_drop(3, b)).collect::<Vec<_>>(), [2, 2, 1, 1]);
         assert_eq!((0..=3).map(|b| adaptive_drop(MOST_PRESSURE, b)).collect::<Vec<_>>(), [2, 2, 2, 2]);
+    }
+
+    #[test]
+    fn persia_preserves_nearest_foreground_band_even_at_pressure_4() {
+        for level in 0..=MOST_PRESSURE {
+            assert_eq!(adaptive_drop_for(level, 3, true), 0);
+            assert_eq!(adaptive_drop_for(level, 2, true), 0);
+        }
+        assert_eq!(adaptive_drop_for(MOST_PRESSURE, 0, true), MOST_TEXTURE_DROP);
+        let rtx3050 = Figures { budget: 5234 << 20, system: 5234 << 20, used: 0 };
+        assert_eq!(rtx3050.target_for(true), (5234 << 20) - (450 << 20));
+        assert_eq!(rtx3050.target_for(false), (5234 << 20) - ((5234 << 20) / 32));
     }
 
     #[test]

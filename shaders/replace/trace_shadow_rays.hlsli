@@ -629,43 +629,53 @@ ShadowRaysHit shadow_rays_miss(float tmax)
 ShadowRaysHit shadow_rays_trace_at(RaytracingAccelerationStructure scene, float3 origin, float tmin, float3 direction,
                                    float tmax, ShadowRaysPass p, SamplerState s0, uint kind, float bound)
 {
-    ShadowRaysHit h = shadow_rays_miss(tmax);
     float t0 = max(tmin, 0.0f);
-    if (!(t0 < tmax) || isnan(tmin) || any(isnan(origin)) || any(isnan(direction)))
+    bool active_ray = (t0 < tmax) && !isnan(tmin) && !any(isnan(origin)) && !any(isnan(direction));
+    // Wave32 early-out: if all 32 lanes in the wave are invalid/zero-range, skip RT traversal completely.
+    if (WaveActiveAllTrue(!active_ray))
     {
-        return h;
+        return shadow_rays_miss(tmax);
     }
+    uint hit_count = 0u;
+    uint hit_cap = 0u;
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
-    RayDesc ray = { origin, t0, direction, tmax };
-    q.TraceRayInline(scene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xD5u, ray);
-    while (q.Proceed())
+    if (active_ray)
     {
-        // The stop (above): a capped lane leaves with nothing committed.
-        h.count += 1u;
-        if (h.count > 65534u)
+        RayDesc ray = { origin, t0, direction, tmax };
+        q.TraceRayInline(scene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xD5u, ray);
+        while (q.Proceed())
         {
-            h.cap = 4294967295u;
-            q.Abort();
-            break;
-        }
-        // A non-opaque candidate: the body (C 0x2450 to J 0x4224).
-        ShadowRaysCandidate c;
-        c.t = q.CandidateTriangleRayT();
-        float2 b = q.CandidateTriangleBarycentrics();
-        c.i = b.x;
-        c.j = b.y;
-        c.contribution = q.CandidateInstanceContributionToHitGroupIndex();
-        c.geometry = q.CandidateGeometryIndex();
-        c.instance_id = q.CandidateInstanceID();
-        c.primitive = q.CandidatePrimitiveIndex();
-        // J (0x4224): v65 == -1 commits; the commit ends the lane's walk.
-        if (shadow_rays_body_at(c, p, s0, kind, bound) == 4294967295u)
-        {
-            q.CommitNonOpaqueTriangleHit();
-            q.Abort();
+            // The stop (above): a capped lane leaves with nothing committed.
+            hit_count += 1u;
+            if (hit_count > 65534u)
+            {
+                hit_cap = 4294967295u;
+                q.Abort();
+                break;
+            }
+            // A non-opaque candidate: the body (C 0x2450 to J 0x4224).
+            ShadowRaysCandidate c;
+            c.t = q.CandidateTriangleRayT();
+            float2 b = q.CandidateTriangleBarycentrics();
+            c.i = b.x;
+            c.j = b.y;
+            c.contribution = q.CandidateInstanceContributionToHitGroupIndex();
+            c.geometry = q.CandidateGeometryIndex();
+            c.instance_id = q.CandidateInstanceID();
+            c.primitive = q.CandidatePrimitiveIndex();
+            // J (0x4224): v65 == -1 commits; the commit ends the lane's walk.
+            if (shadow_rays_body_at(c, p, s0, kind, bound) == 4294967295u)
+            {
+                q.CommitNonOpaqueTriangleHit();
+                q.Abort();
+            }
         }
     }
-    if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+    // Materialize full ShadowRaysHit after traversal to minimize live VGPRs during TraceRayInline.
+    ShadowRaysHit h = shadow_rays_miss(tmax);
+    h.count = hit_count;
+    h.cap = hit_cap;
+    if (active_ray && q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
     {
         h.hit = true;
         h.t = q.CommittedRayT();

@@ -2647,15 +2647,21 @@ fn kept_limit(target: u64, cap: Option<u64>) -> u64 {
     cap.unwrap_or_else(|| (target / 24).clamp(128 << 20, 512 << 20))
 }
 
+const PERSIA_DEFAULT_KEPT_MIPS_BYTES: u64 = 96 << 20;
+
+fn parse_kept_cap(raw: Option<&str>, persia: bool) -> Option<u64> {
+    if let Some(v) = raw {
+        return v.trim().parse::<u64>().ok().and_then(|mb| mb.checked_shl(20));
+    }
+    persia.then_some(PERSIA_DEFAULT_KEPT_MIPS_BYTES)
+}
+
 /// `LARP_KEPT_MIPS_MB=<n>`: an optional override of [`kept_limit`], in MiB.
+/// Defaults to 96 MiB under `PERSIA_6GB_16GB`.
 fn kept_cap() -> Option<u64> {
-    static CAP: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
-    *CAP.get_or_init(|| {
-        std::env::var("LARP_KEPT_MIPS_MB")
-            .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .and_then(|mb| mb.checked_shl(20))
-    })
+    static RAW: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let raw = RAW.get_or_init(|| std::env::var("LARP_KEPT_MIPS_MB").ok());
+    parse_kept_cap(raw.as_deref(), crate::profile::is_persia())
 }
 
 /// The bytes of the kept textures (`crate::hostmem`'s line), read lock-free.
@@ -2832,8 +2838,22 @@ struct SparseHeaps {
     pressure: Pressure,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn movable_pools(pooled: u64, taken: u64, block: u64, destination_free: u64, over: bool) -> bool {
-    destination_free != 0 && crate::texheap::compaction_wanted(pooled, taken, block, over)
+    movable_pools_for(pooled, taken, block, destination_free, over, false, false)
+}
+
+fn movable_pools_for(
+    pooled: u64,
+    taken: u64,
+    block: u64,
+    destination_free: u64,
+    over: bool,
+    persia: bool,
+    pressured: bool,
+) -> bool {
+    destination_free != 0
+        && crate::texheap::compaction_wanted_for(pooled, taken, block, over, persia, pressured)
 }
 
 /// Heap statistics take allocator locks. Check pressure first and sample
@@ -2844,8 +2864,14 @@ fn sparse_heaps() -> Option<SparseHeaps> {
         CompactionMode::UnderPressure | CompactionMode::Worker => false,
         CompactionMode::Always => true,
     };
+    let persia = crate::profile::is_persia();
+    let pressured = persia && crate::cardmem::persia_pressured();
     let figures = crate::cardmem::figures().map(|f| (f, crate::cardmem::compaction_threshold(f)));
-    let card_over = compaction_pressure(figures, always)?;
+    let card_over = if pressured {
+        true
+    } else {
+        compaction_pressure(figures, always)?
+    };
     let (ids, free) = crate::texheap::sparse(SPARSE_MILLI, COMPACT_HEAPS)?;
     if ids.is_empty() || free == 0 {
         return None;
@@ -2855,7 +2881,9 @@ fn sparse_heaps() -> Option<SparseHeaps> {
     // SAFETY: sparse returns at most COMPACT_HEAPS ids. The shim checks
     // its own capacity before copying one revision per returned id.
     let ok = unsafe { larp_d3d12ma_sparse_stats(&mut pooled, &mut taken, &mut page, revisions.as_mut_ptr(), ids.len() as u64) };
-    if ok == 0 || !movable_pools(pooled, taken, crate::texheap::block(), free, card_over) {
+    if ok == 0
+        || !movable_pools_for(pooled, taken, crate::texheap::block(), free, card_over, persia, pressured)
+    {
         return None;
     }
     let pressure = Pressure {
@@ -4434,5 +4462,20 @@ mod read_pool_tests {
         // SAFETY: as above.
         unsafe { std::ptr::write_bytes(next.at, 0, next.len) };
         assert!(next.cap >= next.len);
+    }
+
+    #[test]
+    fn persia_defaults_kept_mips_cap_to_96_mib() {
+        assert_eq!(super::parse_kept_cap(None, false), None);
+        assert_eq!(super::parse_kept_cap(None, true), Some(96 << 20));
+        assert_eq!(super::parse_kept_cap(Some("256"), true), Some(256 << 20));
+    }
+
+    #[test]
+    fn persia_compaction_triggers_at_single_sparse_block_under_pressure() {
+        const B: u64 = 32 << 20;
+        assert!(!super::movable_pools_for(20 * B, 19 * B, B, B, false, true, false));
+        assert!(super::movable_pools_for(20 * B, 18 * B, B, B, false, true, false));
+        assert!(super::movable_pools_for(20 * B, 19 * B, B, B, false, true, true));
     }
 }

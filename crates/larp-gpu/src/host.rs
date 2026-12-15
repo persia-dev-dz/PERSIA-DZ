@@ -2375,6 +2375,25 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
             tracing::info!(min = o1.WaveLaneCountMin, max = o1.WaveLaneCountMax, "host device: wave lanes");
             larp_shader::emit::set_host_max_wave(o1.WaveLaneCountMax);
         }
+        let mut o5 = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
+        let _ = device.CheckFeatureSupport(
+            D3D12_FEATURE_D3D12_OPTIONS5,
+            (&raw mut o5).cast(),
+            size_of_val(&o5) as u32,
+        );
+        let mut o6 = D3D12_FEATURE_DATA_D3D12_OPTIONS6::default();
+        let _ = device.CheckFeatureSupport(
+            D3D12_FEATURE_D3D12_OPTIONS6,
+            (&raw mut o6).cast(),
+            size_of_val(&o6) as u32,
+        );
+        let mut o7 = D3D12_FEATURE_DATA_D3D12_OPTIONS7::default();
+        let _ = device.CheckFeatureSupport(
+            D3D12_FEATURE_D3D12_OPTIONS7,
+            (&raw mut o7).cast(),
+            size_of_val(&o7) as u32,
+        );
+        let _ = crate::profile::init_from_host(&device, adapter.as_ref(), &desc, &o1, &o5, &o6, &o7);
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
             .flatten();
@@ -15400,6 +15419,7 @@ fn swap_chain_flags() -> DXGI_SWAP_CHAIN_FLAG {
 }
 
 /// The flags of a present at interval 0 ([`TEARING`]).
+#[allow(dead_code)]
 pub(crate) fn present_flags() -> DXGI_PRESENT {
     if TEARING.load(Ordering::Relaxed) { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) }
 }
@@ -15414,28 +15434,70 @@ pub(crate) fn vsync_requested() -> bool {
     })
 }
 
-/// Resolved `(sync_interval, flags)` for `IDXGISwapChain::Present`.
-/// When `LARP_VSYNC=1`, uses `Present(1, 0)` on plain/FSR/XeSS paths and on
-/// Streamline DLSS-G when `is_vsync_support_available` is supported (falling
-/// back to `Present(0, 0)` if Streamline explicitly reports VSync unsupported).
-pub(crate) fn present_params() -> (u32, DXGI_PRESENT) {
-    if vsync_requested() {
-        if crate::streamline::active()
-            && crate::dlssfg::dlss_wanted()
-            && crate::streamline::dlssg_vsync_supported() == Some(false)
-        {
-            static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            if !SAID.swap(true, Ordering::Relaxed) {
-                tracing::warn!(
-                    "VSync: Streamline reports DLSS-G VSync unavailable on this driver/display \
-                     (is_vsync_support_available=false); falling back to sync_interval=0 without tearing"
-                );
-            }
+fn parse_persia_tearing(raw: Option<&str>) -> bool {
+    matches!(raw.map(str::trim), Some("1" | "on" | "true" | "ON" | "TRUE"))
+}
+
+fn persia_tearing_enabled() -> bool {
+    static RAW: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let raw = RAW.get_or_init(|| std::env::var("LARP_PERSIA_TEARING").ok());
+    parse_persia_tearing(raw.as_deref())
+}
+
+fn fg_active() -> bool {
+    crate::dlssfg::generated_each() > 0 || crate::xefg::on()
+}
+
+fn resolve_present_params(
+    vsync_req: bool,
+    persia: bool,
+    persia_tearing: bool,
+    fg: bool,
+    dxgi_tearing: bool,
+    dlssg_vsync_blocked: bool,
+) -> (u32, DXGI_PRESENT) {
+    if persia && persia_tearing && !fg && dxgi_tearing {
+        return (0, DXGI_PRESENT_ALLOW_TEARING);
+    }
+    if persia && !persia_tearing && !fg {
+        return (1, DXGI_PRESENT(0));
+    }
+    if vsync_req || (persia && !persia_tearing) {
+        if fg && dlssg_vsync_blocked {
             return (0, DXGI_PRESENT(0));
         }
         return (1, DXGI_PRESENT(0));
     }
-    (0, present_flags())
+    (0, if dxgi_tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) })
+}
+
+/// Resolved `(sync_interval, flags)` for `IDXGISwapChain::Present`.
+/// Under `PERSIA_6GB_16GB`, uses tear-free flip-model `Present(1, 0)` by default (`LARP_PERSIA_TEARING=0`)
+/// whenever Frame Generation is inactive.
+pub(crate) fn present_params() -> (u32, DXGI_PRESENT) {
+    let fg = fg_active();
+    let persia = crate::profile::is_persia();
+    let dlssg_vsync_blocked = fg
+        && crate::streamline::active()
+        && crate::dlssfg::dlss_wanted()
+        && crate::streamline::dlssg_vsync_supported() == Some(false);
+    if dlssg_vsync_blocked && (vsync_requested() || (persia && !persia_tearing_enabled())) {
+        static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !SAID.swap(true, Ordering::Relaxed) {
+            tracing::warn!(
+                "VSync: Streamline reports DLSS-G VSync unavailable on this driver/display \
+                 (is_vsync_support_available=false); falling back to sync_interval=0 without tearing"
+            );
+        }
+    }
+    resolve_present_params(
+        vsync_requested(),
+        persia,
+        persia_tearing_enabled(),
+        fg,
+        TEARING.load(Ordering::Relaxed),
+        dlssg_vsync_blocked,
+    )
 }
 
 struct Presenter {
@@ -16397,6 +16459,7 @@ impl Host {
                 let present_t0 = std::time::Instant::now();
                 presented(p.swap_chain.Present(sync_interval, flags));
                 note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
+                crate::dlss::step_drs(called.elapsed().as_micros() as u64);
                 if xefg {
                     crate::xefg::after_present();
                 }

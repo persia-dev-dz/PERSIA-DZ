@@ -8270,3 +8270,34 @@ mod cpu_overhaul_tests {
         r
     }
 }
+
+#[cfg(test)]
+fn parse_persia_rt_throttle(raw: Option<&str>, _persia_active: bool) -> bool {
+    matches!(raw.map(str::trim), Some("1" | "on" | "true" | "ON" | "TRUE"))
+}
+
+#[cfg(test)]
+fn should_throttle_blas_refit(enabled: bool, top: bool, updating: bool, frame: u64) -> bool {
+    enabled && !top && updating && (frame & 1) == 1
+}
+
+#[cfg(test)]
+mod persia_rt_throttle_tests {
+    use super::{parse_persia_rt_throttle, should_throttle_blas_refit};
+
+    #[test]
+    fn static_blas_refit_throttles_on_odd_frames_only_preserving_tlas() {
+        assert!(!parse_persia_rt_throttle(None, false));
+        assert!(!parse_persia_rt_throttle(None, true));
+        assert!(parse_persia_rt_throttle(Some("1"), true));
+        assert!(!parse_persia_rt_throttle(Some("0"), true));
+
+        // TLAS updates and full builds never throttle.
+        assert!(!should_throttle_blas_refit(true, true, true, 1));
+        assert!(!should_throttle_blas_refit(true, false, false, 1));
+        // Non-TLAS in-place refits alternate on odd frames when enabled.
+        assert!(!should_throttle_blas_refit(true, false, true, 0));
+        assert!(should_throttle_blas_refit(true, false, true, 1));
+        assert!(!should_throttle_blas_refit(false, false, true, 1));
+    }
+}

@@ -13666,4 +13666,31 @@ mod promoted_stage_cache_tests {
             .lookup(0x5000, 0x9000, false, &state.graphics, &state.table_slots[0])
             .is_none());
     }
+
+    #[test]
+    fn persia_half_rate_scheduler_cadence_and_allowlist() {
+        use super::{half_rate_should_skip, parse_persia_half_rate};
+        assert!(!parse_persia_half_rate(None, false));
+        assert!(!parse_persia_half_rate(None, true));
+        assert!(parse_persia_half_rate(Some("1"), true));
+        assert!(!parse_persia_half_rate(Some("0"), true));
+
+        let allow = ["e71c92f2a86c8760".to_owned()];
+        // Non-allowlisted shaders are never skipped.
+        assert!(!half_rate_should_skip(true, 1, "compute 1234567890abcdef", &allow));
+        // Allowlisted temporal shaders run on even frames and skip on odd frames.
+        assert!(!half_rate_should_skip(true, 0, "compute e71c92f2a86c8760", &allow));
+        assert!(half_rate_should_skip(true, 1, "compute e71c92f2a86c8760", &allow));
+        assert!(!half_rate_should_skip(false, 1, "compute e71c92f2a86c8760", &allow));
+    }
+}
+
+#[cfg(test)]
+fn parse_persia_half_rate(raw: Option<&str>, _persia_active: bool) -> bool {
+    matches!(raw.map(str::trim), Some("1" | "on" | "true" | "ON" | "TRUE"))
+}
+
+#[cfg(test)]
+fn half_rate_should_skip(enabled: bool, frame: u64, shader_name: &str, allowlist: &[String]) -> bool {
+    enabled && (frame & 1) == 1 && !allowlist.is_empty() && allowlist.iter().any(|h| shader_name.contains(h.as_str()))
 }

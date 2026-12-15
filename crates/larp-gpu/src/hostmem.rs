@@ -345,6 +345,24 @@ pub(crate) fn now() -> Account {
     Account { pools, free, streamed_free }
 }
 
+/// Lock-free card-side bytes currently accounted to `pool`.
+pub(crate) fn pool_card_bytes(pool: Pool) -> u64 {
+    BYTES[pool as usize][Place::Card as usize].load(Ordering::Relaxed)
+}
+
+/// Lock-free free bytes inside `crate::heaps` card pools (excluding D3D12MA streamed slack).
+pub(crate) fn placed_card_free_bytes() -> u64 {
+    HEAPS[Place::Card as usize]
+        .load(Ordering::Relaxed)
+        .saturating_sub(IN_HEAPS[Place::Card as usize].load(Ordering::Relaxed))
+}
+
+/// Lock-free total free heap slack on the card (`heaps` free + `texheap` slack).
+pub(crate) fn card_free_heaps_bytes() -> u64 {
+    let [heaps, taken] = crate::texheap::bytes().unwrap_or_default();
+    placed_card_free_bytes().saturating_add(heaps.saturating_sub(taken))
+}
+
 /// The title's write-combined heap's allocator object, 0 until named
 /// ([`title_wc_heap`]).
 static TITLE_WC_HEAP: AtomicU64 = AtomicU64::new(0);

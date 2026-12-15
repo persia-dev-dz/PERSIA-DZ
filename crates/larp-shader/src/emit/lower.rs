@@ -123,6 +123,10 @@ fn host_float_bits_gating_and_legacy_mul_shortcut() {
     assert_eq!(resolve_host_float_bits(0b111, true), 0b111);
     assert_eq!(resolve_host_float_bits(0b101, true), 0b101);
     assert_eq!(resolve_host_float_bits(0xff, true), 0b111);
+    assert!(!parse_persia_fp16_opt(None, false));
+    assert!(!parse_persia_fp16_opt(None, true));
+    assert!(parse_persia_fp16_opt(Some("1"), true));
+    assert!(!parse_persia_fp16_opt(Some("0"), true));
 
     let prev = set_test_host_float_bits(Some(0b010));
     let mut m = Module::default();
@@ -3045,6 +3049,24 @@ fn lane_constant_masks(st: &Structured) -> bool {
 /// [`set_host_max_wave`].
 static HOST_MAX_WAVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static HOST_NVIDIA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static HOST_PERSIA_PROFILE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Records whether `PERSIA_6GB_16GB` is active so NVIDIA low-end defaults apply when unset.
+pub fn set_host_persia_profile(on: bool) {
+    HOST_PERSIA_PROFILE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn parse_persia_fp16_opt(raw: Option<&str>, _persia_nvidia: bool) -> bool {
+    matches!(raw.map(str::trim), Some("1" | "on" | "true" | "ON" | "TRUE"))
+}
+
+fn persia_fp16_opt_enabled() -> bool {
+    static RAW: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let raw = RAW.get_or_init(|| std::env::var("LARP_PERSIA_FP16_OPT").ok());
+    let persia_nvidia = HOST_PERSIA_PROFILE.load(std::sync::atomic::Ordering::Relaxed)
+        && HOST_NVIDIA.load(std::sync::atomic::Ordering::Relaxed);
+    parse_persia_fp16_opt(raw.as_deref(), persia_nvidia)
+}
 static HOST_IS_AMD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Tells the translator whether the host GPU is AMD's (`VendorId == 0x1002`):
@@ -3161,6 +3183,9 @@ pub(crate) fn resolve_host_float_bits(raw_bits: u32, is_nvidia: bool) -> u32 {
 /// Bitmask of enabled host float fast-paths (bit 0: FMax/FMin, bit 1: legacy_mul,
 /// bit 2: med3 clamp). Opt-in on NVIDIA via `LARP_HOST_FLOAT=1` (or bitmask `1..7`);
 /// defaults to `0` (off) so existing shader caches and default lowering stay unchanged.
+/// Bitmask of enabled host float fast-paths (bit 0: FMax/FMin, bit 1: legacy_mul,
+/// bit 2: med3 clamp). Opt-in on NVIDIA via `LARP_HOST_FLOAT=1` (or bitmask `1..7`);
+/// defaults to `0` (off) so existing VSH5 shader caches and default glass/water lowering stay unchanged.
 pub fn host_float_bits() -> u32 {
     #[cfg(test)]
     if let Some(bits) = TEST_HOST_FLOAT_BITS.get() {
@@ -6300,7 +6325,7 @@ impl<'a> Lower<'a> {
     /// is live (default), or [`Self::f16_emulated`] (43 ops) when `LARP_F16_NATIVE=0`.
     fn f16_bits(&mut self, f: V, rtz: bool, kind: &str, exact: bool) -> V {
         let c = self.cur;
-        if self.fast_fp() {
+        if self.fast_fp() || (!rtz && persia_fp16_opt_enabled()) {
             return self
                 .s
                 .op(c, "legacyF32ToF16", Attr::ReadNone, self.s.t.i32, 130, &[f]);
