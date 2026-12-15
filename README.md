@@ -13,7 +13,7 @@
    - **Direct CMD Settings Editor (`[5]`):** Edit resolution, upscaler, Frame Gen (`off`/`2x`/`3x`/`4x`), texture detail, draw scale, crowd/traffic density, VRS, and sharpening right in CMD or open Notepad anytime.
    - **Launch:** Choose **`[1] Xbox Series S Mode`** (recommended for 6 GB VRAM) or **`[2] Xbox Series X Mode`** (8 GB+ GPUs).
 
-**[💬 Upstream VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)** · **[☕ Support Upstream skuza on Ko-fi](https://ko-fi.com/skuza)** · **[Upstream Source (`skuza-oss/vodka`)](https://github.com/skuza-oss/vodka)**
+**[💬 PERSIA DZ on Fluxer](https://fluxer.gg/sIda9ejI)** · **[☕ Support PERSIA DZ on Ko-fi](https://ko-fi.com/PERSIADEV)** · **[💬 Upstream VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)** · **[☕ Support Upstream skuza on Ko-fi](https://ko-fi.com/skuza)** · **[Upstream Source (`skuza-oss/vodka`)](https://github.com/skuza-oss/vodka)**
 
 ---
 

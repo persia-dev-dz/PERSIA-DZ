@@ -1,740 +1,781 @@
 @echo off
-setlocal EnableExtensions DisableDelayedExpansion
-title PERSIA DZ v1.0 - Fork of VODKA for Low-End PCs
+setlocal EnableExtensions EnableDelayedExpansion
 chcp 65001 >nul 2>&1
+title PERSIA DZ v1.0 - MADE BY VENOM
+mode con: cols=86 lines=38
 
-set "ROOT=%~dp0"
-set "CFG_FILE=%ROOT%persia_config.cmd"
-set "PERSIA_EXE=%ROOT%persia.exe"
+:: === ENABLE ANSI COLORS ===
+for /f %%A in ('powershell -NoProfile -InputFormat None -Command "[char]27" ^<nul') do set "E=%%A"
+set "RST=%E%[0m"
+set "BOLD=%E%[1m"
+set "CYN=%E%[96m"
+set "MAG=%E%[95m"
+set "GLD=%E%[93m"
+set "GRN=%E%[92m"
+set "RED=%E%[91m"
+set "BLU=%E%[94m"
+set "WHT=%E%[97m"
+set "GRY=%E%[90m"
+set "BG_CYN=%E%[46;30m"
+set "BG_MAG=%E%[45;97m"
+set "BG_GLD=%E%[43;30m"
+set "BG_GRN=%E%[42;30m"
 
-if not exist "%PERSIA_EXE%" (
-    echo [ERROR] persia.exe not found next to PERSIA-DZ.cmd:
-    echo   "%PERSIA_EXE%"
-    echo.
-    pause
-    exit /b 1
-)
+set "APP_DIR=%~dp0"
+set "CFG_FILE=%APP_DIR%persia_config.cmd"
 
-call :load_defaults
-if exist "%CFG_FILE%" call "%CFG_FILE%"
-
-if not defined GPU_VENDOR call :wizard_gpu
-if not defined GTA_DIR call :wizard_paths
-if not exist "%SCARLETT_EXE%" call :wizard_paths
-
-:main_menu
-cls
-call :probe_status
-echo ============================================================================
-echo   PERSIA DZ v1.0   ^(Fork of VODKA for Low-End PCs - GPL-3.0^)
-echo ============================================================================
-echo   GPU / Mode   : %GPU_VENDOR% ^(%GPU_TIER%^)  ^|  Preferred Console: %CONSOLE_DEFAULT%
-echo   GTA Folder   : %GTA_DIR%
-echo   Title EXE    : %SCARLETT_EXE%
-echo ----------------------------------------------------------------------------
-echo   Profile      : %HW_PROFILE%      DLSS Preset : %DLSS_PRESET%      VRS : %VRS_LABEL%
-echo   FG / MFG     : %FG_MODE%          MFG Unlocker: %MFG_UNLOCKER%    Async: %ASYNC_LABEL%    Overlay: %OVERLAY_MODE%
-echo ----------------------------------------------------------------------------
-echo   Runtimes     : DLSS %DLSS_STAT% ^| SL %SL_STAT% ^| MFG %MFG_STAT% ^| FSR %FSR_STAT% ^| HAGS %HAGS_STAT%
-echo ============================================================================
-echo.
-echo   [1] Launch Game - Xbox Series S Mode   ^(Recommended for 6GB / Low-End PCs^)
-echo   [2] Launch Game - Xbox Series X Mode   ^(Higher fidelity / 8GB+ GPUs^)
-echo   [3] Configure GTA Folder ^& game_scarlett_master.exe Path
-echo   [4] Apply Preset ^(RTX 3050 6GB [MFG x3] / Native^) or Re-Run GPU Wizard
-echo   [5] Edit settings.ini                  ^(Direct CMD Editor or Notepad^)
-echo   [6] Customize Runtime Options          ^(FG/MFG, Unlocker, Profile, VRS, Overlay^)
-echo   [7] Runtime Auto-Downloader ^& Health Check ^(DLSS, Streamline, MFG, FSR, HAGS^)
-echo   [8] Clear Shader Cache                 ^(Keeps saves ^& settings.ini safe^)
-echo   [0] Exit
-echo.
-set "PICK="
-set /p "PICK=Choose an option [0-8]: "
-if "%PICK%"=="1" goto launch_series_s
-if "%PICK%"=="2" goto launch_series_x
-if "%PICK%"=="3" (
-    call :wizard_paths
-    goto main_menu
-)
-if "%PICK%"=="4" goto menu_presets
-if "%PICK%"=="5" goto menu_settings_editor
-if "%PICK%"=="6" goto menu_options
-if "%PICK%"=="7" goto menu_health
-if "%PICK%"=="8" goto clear_cache
-if "%PICK%"=="0" exit /b 0
-goto main_menu
-
-:launch_series_s
-set "CONSOLE_MODE=series-s"
-goto do_launch
-
-:launch_series_x
-set "CONSOLE_MODE=series-x"
-goto do_launch
-
-:do_launch
-call :probe_status
-if not "%FG_MODE%"=="off" (
-    if "%SL_STAT%"=="[MISSING]" goto warn_missing_fg
-    if "%MFG_UNLOCKER%"=="on" if "%MFG_STAT%"=="[MISSING]" if not "%FG_MODE%"=="2x" goto warn_missing_fg
-)
-goto run_game_now
-
-:warn_missing_fg
-cls
-echo [WARNING] Frame Generation ^(%FG_MODE%^) requires NVIDIA Streamline DLLs in:
-echo   "%ROOT%streamline\"
-echo and ^(for RTX 20/30 MFG x3/x4^) MFGUnlocker.dll in:
-echo   "%ROOT%mfg\"
-echo.
-echo Current status: DLSS %DLSS_STAT% ^| Streamline %SL_STAT% ^| MFG %MFG_STAT%
-echo.
-echo   [D] Auto-Download ^& Verify Missing NVIDIA Runtimes Now ^(DLSS + Streamline + MFG^)
-echo   [N] Launch Native instead ^(FG=off temporarily for this launch^)
-echo   [G] Open MFG_STREAMLINE_SETUP.md Guide
-echo   [C] Continue launching with %FG_MODE% anyway
-echo   [B] Back to Main Menu
-echo.
-set "FGPICK="
-set /p "FGPICK=Select [D/N/G/C/B]: "
-if /i "%FGPICK%"=="D" (
-    call :download_runtimes NVIDIA_PACK
-    goto main_menu
-)
-if /i "%FGPICK%"=="N" (
-    set "TEMP_FG_OFF=1"
-    goto run_game_now
-)
-if /i "%FGPICK%"=="G" (
-    if exist "%ROOT%MFG_STREAMLINE_SETUP.md" start "" notepad "%ROOT%MFG_STREAMLINE_SETUP.md"
-    goto main_menu
-)
-if /i "%FGPICK%"=="C" goto run_game_now
-goto main_menu
-
-:run_game_now
-cls
-if not exist "%SCARLETT_EXE%" (
-    echo [ERROR] Executable not found:
-    echo   "%SCARLETT_EXE%"
-    pause
-    goto main_menu
-)
-setlocal DisableDelayedExpansion
-set "LARP_GAME_DIR=%GTA_DIR%"
-set "LARP_HARDWARE_PROFILE=%HW_PROFILE%"
-set "LARP_PERSIA_VRS=%VRS_MODE%"
-set "LARP_ASYNC_COMPUTE=%ASYNC_COMPUTE%"
-
-if "%DLSS_PRESET%"=="k" (
-    set "LARP_DLSS_PRESET=K"
-) else (
-    set "LARP_DLSS_PRESET="
-)
-
-if "%OVERLAY_MODE%"=="compact" (
-    set "LARP_PERF_OVERLAY=simple"
-) else (
-    set "LARP_PERF_OVERLAY=%OVERLAY_MODE%"
-)
-
-if exist "%ROOT%dlss\nvngx_dlss.dll" (
-    set "LARP_DLSS_PATH=%ROOT%dlss"
-)
-if exist "%ROOT%streamline\sl.interposer.dll" (
-    set "LARP_STREAMLINE_DIR=%ROOT%streamline"
-)
-if exist "%ROOT%fsr\amd_fidelityfx_loader_dx12.dll" (
-    set "LARP_FSR_PATH=%ROOT%fsr"
-)
-
-set "EFFECTIVE_FG=%FG_MODE%"
-if "%TEMP_FG_OFF%"=="1" set "EFFECTIVE_FG=off"
-
-if "%EFFECTIVE_FG%"=="off" (
-    set "LARP_FRAME_GENERATION=off"
-    set "LARP_MFG_UNLOCKER="
-) else (
-    set "LARP_FRAME_GENERATION=%EFFECTIVE_FG%"
-    set "LARP_FRAME_GENERATOR=dlss"
-    if "%MFG_UNLOCKER%"=="on" if exist "%ROOT%mfg\MFGUnlocker.dll" (
-        set "LARP_MFG_UNLOCKER=%ROOT%mfg\MFGUnlocker.dll"
-    ) else (
-        set "LARP_MFG_UNLOCKER="
-    )
-)
-
-echo Launching PERSIA DZ v1.0 ^(%CONSOLE_MODE%^)...
-echo   EXE     : "%SCARLETT_EXE%"
-echo   Profile : %LARP_HARDWARE_PROFILE% ^| FG=%EFFECTIVE_FG% ^| DLSS=%DLSS_PRESET% ^| VRS=%LARP_PERSIA_VRS%
-echo.
-pushd "%ROOT%" >nul 2>&1
-"%PERSIA_EXE%" run "%SCARLETT_EXE%" --execute --console %CONSOLE_MODE%
-set "EXIT_CODE=%ERRORLEVEL%"
-popd >nul 2>&1
-endlocal & set "LAST_EXIT=%EXIT_CODE%"
-set "TEMP_FG_OFF="
-if not "%LAST_EXIT%"=="0" (
-    echo.
-    echo [ERROR] persia.exe exited with code %LAST_EXIT%.
-    pause
-)
-goto main_menu
-
-:wizard_gpu
-cls
-echo ============================================================================
-echo   PERSIA DZ v1.0 - First-Run GPU ^& Runtime Wizard
-echo ============================================================================
-echo Select your GPU vendor:
-echo   [1] NVIDIA ^(GeForce RTX / GTX^)
-echo   [2] AMD    ^(Radeon RX^)
-echo   [3] INTEL  ^(Arc / Integrated^)
-echo.
-set "GPUPICK="
-set /p "GPUPICK=GPU [1-3]: "
-set "GPU_TIER=low"
-set "UPSCALER_REC=dlss"
-set "UPSCALER_MODE_REC=performance"
-set "CONSOLE_DEFAULT=series-s"
-
-if "%GPUPICK%"=="2" goto gpu_amd
-if "%GPUPICK%"=="3" goto gpu_intel
-
-set "GPU_VENDOR=NVIDIA"
-echo.
-echo Select your NVIDIA VRAM tier:
-echo   [1] 6-8 GB Low-End  ^(RTX 3050 6GB, 2060, 3060, 4050 - Series S + MFG 3x^)
-echo   [2] 10 GB+ High-End ^(RTX 3080, 4070, 4080, 5070+  - Series X + MFG 3x^)
-echo.
-set "VRAMPICK="
-set /p "VRAMPICK=VRAM tier [1-2]: "
-if "%VRAMPICK%"=="2" (
-    set "GPU_TIER=high"
-    set "CONSOLE_DEFAULT=series-x"
-    set "HW_PROFILE=auto"
-    set "UPSCALER_MODE_REC=quality"
-) else (
-    set "GPU_TIER=low"
-    set "CONSOLE_DEFAULT=series-s"
-    set "HW_PROFILE=persia"
-    set "UPSCALER_MODE_REC=performance"
-)
-set "UPSCALER_REC=dlss"
-set "DLSS_PRESET=k"
-set "FG_MODE=3x"
-set "MFG_UNLOCKER=on"
-set "VRS_MODE=0"
-set "ASYNC_COMPUTE=1"
-goto gpu_apply_confirm
-
-:gpu_amd
-set "GPU_VENDOR=AMD"
-echo.
-echo Select your AMD Radeon VRAM tier:
-echo   [1] 6-8 GB Low-End  ^(RX 6600, 7600 - Series S, FSR Performance, MFG OFF^)
-echo   [2] 10 GB+ High-End ^(RX 6700 XT, 7800 XT+ - Series X, FSR Quality, MFG OFF^)
-echo.
-set "VRAMPICK="
-set /p "VRAMPICK=VRAM tier [1-2]: "
-if "%VRAMPICK%"=="2" (
-    set "GPU_TIER=high"
-    set "CONSOLE_DEFAULT=series-x"
-    set "HW_PROFILE=auto"
-    set "UPSCALER_MODE_REC=quality"
-) else (
-    set "GPU_TIER=low"
-    set "CONSOLE_DEFAULT=series-s"
-    set "HW_PROFILE=persia"
-    set "UPSCALER_MODE_REC=performance"
-)
-set "UPSCALER_REC=fsr"
-set "DLSS_PRESET=default"
-set "FG_MODE=off"
-set "MFG_UNLOCKER=off"
-set "VRS_MODE=0"
-set "ASYNC_COMPUTE=1"
-goto gpu_apply_confirm
-
-:gpu_intel
-set "GPU_VENDOR=INTEL"
-set "GPU_TIER=low"
-set "CONSOLE_DEFAULT=series-s"
-set "HW_PROFILE=persia"
-set "UPSCALER_REC=fsr"
-set "UPSCALER_MODE_REC=performance"
-set "DLSS_PRESET=default"
-set "FG_MODE=off"
-set "MFG_UNLOCKER=off"
-set "VRS_MODE=0"
-set "ASYNC_COMPUTE=1"
-
-:gpu_apply_confirm
-call :save_config
-call :find_settings_ini
-echo.
-echo Recommended runtime summary:
-echo   GPU=%GPU_VENDOR% ^(%GPU_TIER%^) ^| Console=%CONSOLE_DEFAULT% ^| Profile=%HW_PROFILE%
-echo   Upscaler=%UPSCALER_REC% ^(%UPSCALER_MODE_REC%^) ^| FG=%FG_MODE% ^| Unlocker=%MFG_UNLOCKER% ^| VRS=OFF
-echo.
-set "APPLY_YN="
-set /p "APPLY_YN=Write recommended values to settings.ini (creates .bak first)? [Y/N]: "
-if /i not "%APPLY_YN%"=="Y" goto gpu_check_dlls
-if "%GPU_VENDOR%"=="NVIDIA" if "%GPU_TIER%"=="low" if exist "%ROOT%presets\persia_rtx3050_6gb_mfg3x.ini" (
-    call :apply_preset_file "%ROOT%presets\persia_rtx3050_6gb_mfg3x.ini"
-    goto gpu_check_dlls
-)
-call :write_ini_batch "%GPU_VENDOR%" "%UPSCALER_REC%" "%UPSCALER_MODE_REC%" "%FG_MODE%"
-:gpu_check_dlls
-call :probe_status
-if "%GPU_VENDOR%"=="NVIDIA" (
-    if "%DLSS_STAT%"=="[MISSING]" goto ask_dl_first
-    if "%SL_STAT%"=="[MISSING]" goto ask_dl_first
-    if "%MFG_STAT%"=="[MISSING]" goto ask_dl_first
-) else (
-    if "%FSR_STAT%"=="[MISSING]" goto ask_dl_first
-)
-exit /b 0
-
-:ask_dl_first
-echo.
-set "DL_YN="
-set /p "DL_YN=Required %GPU_VENDOR% runtime DLLs are missing. Download & verify them now? [Y/N]: "
-if /i "%DL_YN%"=="Y" (
-    if "%GPU_VENDOR%"=="NVIDIA" (
-        call :download_runtimes NVIDIA_PACK
-    ) else (
-        call :download_runtimes AMD_PACK
-    )
-)
-exit /b 0
-
-:wizard_paths
-cls
-echo ============================================================================
-echo   PERSIA DZ v1.0 - Path Setup Wizard
-echo ============================================================================
-echo Paste or drag-and-drop your GTA root folder ^(e.g. C:\GTA^).
-echo.
-:ask_gta_dir
-set "IN_GTA="
-set /p "IN_GTA=GTA Folder [%GTA_DIR%]: "
-if not defined IN_GTA set "IN_GTA=%GTA_DIR%"
-if not defined IN_GTA goto ask_gta_dir
-set "IN_GTA=%IN_GTA:"=%"
-if "%IN_GTA:~-1%"=="\" set "IN_GTA=%IN_GTA:~0,-1%"
-if not exist "%IN_GTA%" (
-    echo [ERROR] Folder does not exist: "%IN_GTA%"
-    goto ask_gta_dir
-)
-set "GTA_DIR=%IN_GTA%"
-set "AUTO_EXE=%GTA_DIR%\game_scarlett_master.exe"
-if exist "%AUTO_EXE%" (
-    echo [OK] Found "%AUTO_EXE%"
-    set "SCARLETT_EXE=%AUTO_EXE%"
-    goto confirm_save_paths
-)
-:ask_scarlett_exe
-echo [WARN] game_scarlett_master.exe not found inside "%GTA_DIR%".
-echo Paste or drag-and-drop full path to game_scarlett_master.exe:
-set "IN_EXE="
-set /p "IN_EXE=Title EXE [%SCARLETT_EXE%]: "
-if not defined IN_EXE set "IN_EXE=%SCARLETT_EXE%"
-if not defined IN_EXE goto ask_scarlett_exe
-set "IN_EXE=%IN_EXE:"=%"
-if not exist "%IN_EXE%" (
-    echo [ERROR] File does not exist: "%IN_EXE%"
-    goto ask_scarlett_exe
-)
-set "SCARLETT_EXE=%IN_EXE%"
-
-:confirm_save_paths
-call :save_config
-echo.
-echo Saved configuration to persia_config.cmd.
-timeout /t 1 >nul 2>&1
-exit /b 0
-
-:menu_presets
-cls
-call :find_settings_ini
-echo ============================================================================
-echo   Apply PERSIA Preset ^(Non-Destructive: Backs up settings.ini -^> .bak^)
-echo ============================================================================
-echo   Target settings file: "%SETTINGS_INI%"
-echo.
-echo   [1] PERSIA RTX 3050 6GB ^(MFG x3^) - Performance DLSS, Preset K, VRS OFF, MFG 3x
-echo   [2] PERSIA RTX 3050 6GB ^(Native / No FG^) - Same low-VRAM profile, FG OFF
-echo   [3] Re-Run First-Run GPU Wizard ^(NVIDIA / AMD / INTEL + Recommended INI^)
-echo   [0] Back
-echo.
-set "PRESET_PICK="
-set /p "PRESET_PICK=Select [0-3]: "
-if "%PRESET_PICK%"=="0" goto main_menu
-if "%PRESET_PICK%"=="3" (
-    call :wizard_gpu
-    goto main_menu
-)
-set "SRC_PRESET="
-if "%PRESET_PICK%"=="1" set "SRC_PRESET=%ROOT%presets\persia_rtx3050_6gb_mfg3x.ini"
-if "%PRESET_PICK%"=="2" set "SRC_PRESET=%ROOT%presets\persia_rtx3050_6gb_native.ini"
-if not defined SRC_PRESET goto menu_presets
-if not exist "%SRC_PRESET%" (
-    echo [ERROR] Preset file missing: "%SRC_PRESET%"
-    pause
-    goto menu_presets
-)
-call :apply_preset_file "%SRC_PRESET%"
-if "%PRESET_PICK%"=="1" (
-    set "FG_MODE=3x"
-    set "MFG_UNLOCKER=on"
-    call :save_config
-)
-if "%PRESET_PICK%"=="2" (
-    set "FG_MODE=off"
-    call :save_config
-)
-pause
-goto main_menu
-
-:apply_preset_file
-set "TARGET_PRESET=%~1"
-for %%I in ("%SETTINGS_INI%") do set "SETTINGS_DIR=%%~dpI"
-if not exist "%SETTINGS_DIR%" mkdir "%SETTINGS_DIR%" >nul 2>&1
-if exist "%SETTINGS_INI%" (
-    copy /y "%SETTINGS_INI%" "%SETTINGS_INI%.bak" >nul 2>&1
-    echo [OK] Backed up previous settings to "%SETTINGS_INI%.bak"
-)
-copy /y "%TARGET_PRESET%" "%SETTINGS_INI%" >nul 2>&1
-if "%ERRORLEVEL%"=="0" (
-    echo [OK] Applied preset to "%SETTINGS_INI%"
-) else (
-    echo [ERROR] Failed to write "%SETTINGS_INI%"
-)
-exit /b 0
-
-:menu_settings_editor
-cls
-call :find_settings_ini
-call :run_ps SHOW_INI "%SETTINGS_INI%"
-echo ============================================================================
-echo   Direct CMD Settings Editor ^& Notepad   ^(Target: %SETTINGS_INI%^)
-echo ============================================================================
-echo   [1] Resolution            ^(current: %INI_RESOLUTION%^)
-echo   [2] Upscaler              ^(current: %INI_UPSCALER%^)
-echo   [3] Upscaler Mode         ^(current: %INI_UPSCALER_MODE%^)
-echo   [4] Frame Generation      ^(current: %INI_FRAME_GEN%^)
-echo   [5] Frame Generator       ^(current: %INI_FRAME_GEN_SRC%^)
-echo   [6] Texture Detail        ^(current: %INI_TEX_DETAIL%^)
-echo   [7] Draw Scale            ^(current: %INI_DRAW_SCALE%^)
-echo   [8] Crowd ^& Traffic       ^(current: %INI_CROWD% / %INI_TRAFFIC%^)
-echo   [9] VRS ^& Sharpening      ^(current: vrs=%INI_VRS% / sharp=%INI_SHARP%^)
-echo   [N] Open settings.ini in Notepad ^(All advanced keys^)
-echo   [0] Back to Main Menu
-echo.
-set "EDPICK="
-set /p "EDPICK=Edit [0-9 / N]: "
-if "%EDPICK%"=="0" goto main_menu
-if /i "%EDPICK%"=="N" (
-    if not exist "%SETTINGS_INI%" (
-        echo [INFO] settings.ini does not exist yet. Run the game or apply a preset first.
-        pause
-        goto menu_settings_editor
-    )
-    start "" notepad "%SETTINGS_INI%"
-    goto menu_settings_editor
-)
-if "%EDPICK%"=="1" call :edit_key_choice picture resolution "1920x1080 1664x936 1600x900 1280x720 2560x1440"
-if "%EDPICK%"=="2" call :edit_key_choice picture upscaler "dlss fsr xess off"
-if "%EDPICK%"=="3" call :edit_key_choice picture upscaler_mode "performance balanced quality native ultra_quality ultra_performance"
-if "%EDPICK%"=="4" call :edit_key_choice picture frame_generation "off 2x 3x 4x"
-if "%EDPICK%"=="5" call :edit_key_choice picture frame_generator "dlss fsr xess"
-if "%EDPICK%"=="6" call :edit_key_choice picture texture_detail "full 1_level_down 2_levels_down"
-if "%EDPICK%"=="7" call :edit_key_choice picture draw_scale "70%% 80%% 90%% 100%%"
-if "%EDPICK%"=="8" (
-    call :edit_key_choice picture crowd_density "25%% 50%% 75%% 100%%"
-    call :edit_key_choice picture traffic_density "25%% 50%% 75%% 100%%"
-)
-if "%EDPICK%"=="9" (
-    call :edit_key_choice untested vrs_enabled "off on"
-    call :edit_key_choice picture upscaler_sharpening "off 0.1 0.2 0.3 0.5 0.8 1"
-)
-goto menu_settings_editor
-
-:edit_key_choice
-set "ED_SEC=%~1"
-set "ED_KEY=%~2"
-set "ED_LIST=%~3"
-echo.
-echo Choices for [%ED_SEC%] %ED_KEY%: %ED_LIST%
-echo ^(Note: use spaces as shown if needed, e.g. "ultra quality", "1 level down"^)
-set "ED_VAL="
-set /p "ED_VAL=Enter value for %ED_KEY% (blank=cancel): "
-if not defined ED_VAL exit /b 0
-set "ED_VAL=%ED_VAL:_= %"
-call :run_ps SET_INI "%SETTINGS_INI%" "%ED_SEC%" "%ED_KEY%=%ED_VAL%"
-exit /b 0
-
-:menu_options
-cls
-call :probe_status
-echo ============================================================================
-echo   Customize Runtime Options ^(Saved to persia_config.cmd^)
-echo ============================================================================
-echo   [1] Cycle Frame Generation / MFG : %FG_MODE%   ^(off -^> 2x -^> 3x -^> 4x^)
-echo   [2] Toggle MFG Unlocker          : %MFG_UNLOCKER%
-echo   [3] Toggle Hardware Profile      : %HW_PROFILE% ^(auto / persia^)
-echo   [4] Toggle DLSS Preset           : %DLSS_PRESET% ^(k / default^)
-echo   [5] Toggle VRS                   : %VRS_LABEL%   ^(default OFF for sharp geo^)
-echo   [6] Toggle Async Compute         : %ASYNC_LABEL%
-echo   [7] Cycle F9 Overlay             : %OVERLAY_MODE% ^(full / compact / off^)
-echo   [0] Back to Main Menu
-echo.
-set "OPTPICK="
-set /p "OPTPICK=Toggle [0-7]: "
-if "%OPTPICK%"=="1" call :cycle_fg
-if "%OPTPICK%"=="2" call :toggle_var MFG_UNLOCKER on off
-if "%OPTPICK%"=="3" call :toggle_var HW_PROFILE auto persia
-if "%OPTPICK%"=="4" call :toggle_var DLSS_PRESET k default
-if "%OPTPICK%"=="5" call :toggle_var VRS_MODE 0 1
-if "%OPTPICK%"=="6" call :toggle_var ASYNC_COMPUTE 1 0
-if "%OPTPICK%"=="7" call :cycle_overlay
-if "%OPTPICK%"=="0" (
-    call :save_config
-    goto main_menu
-)
-call :save_config
-goto menu_options
-
-:menu_health
-cls
-call :probe_status
-echo ============================================================================
-echo   Runtime Auto-Downloader ^& Health Check
-echo ============================================================================
-echo   Windows HAGS ^(HwSchMode=2^)        : %HAGS_STAT%
-echo     Path: Settings -^> System -^> Display -^> Graphics -^> Default graphics settings
-echo.
-echo   Target folder: %ROOT%
-echo   - dlss\nvngx_dlss.dll              : %DLSS_STAT%
-echo   - streamline\sl.interposer.dll     : %SL_STAT%
-echo   - streamline\sl.dlss_g.dll         : %SL_DLSSG_STAT%
-echo   - mfg\MFGUnlocker.dll              : %MFG_STAT%
-echo   - fsr\amd_fidelityfx_loader_dx12.dll : %FSR_STAT%
-echo   - D3D12\D3D12Core.dll              : %D3D12_STAT%
-echo   - SDL3.dll                         : %SDL3_STAT%
-echo ============================================================================
-echo   [1] Auto-Download NVIDIA Pack   ^(DLSS + Streamline 2.14.16 + MFG-Unlocker 1.7.3 + D3D12 + SDL3^)
-echo   [2] Auto-Download AMD/Intel Pack ^(FSR 2.4.0 + D3D12 + SDL3^)
-echo   [3] Auto-Download MFG-Unlocker v1.7.3 Only ^(mfg\MFGUnlocker.dll^)
-echo   [A] Create empty dlss\ streamline\ mfg\ fsr\ D3D12\ folders
-echo   [B] Open MFG_STREAMLINE_SETUP.md in Notepad
-echo   [C] Open NVIDIA Streamline Releases in Browser
-echo   [0] Back to Main Menu
-echo.
-set "HPICK="
-set /p "HPICK=Choose [1/2/3/A/B/C/0]: "
-if "%HPICK%"=="1" (
-    call :download_runtimes NVIDIA_PACK
-    goto menu_health
-)
-if "%HPICK%"=="2" (
-    call :download_runtimes AMD_PACK
-    goto menu_health
-)
-if "%HPICK%"=="3" (
-    call :download_runtimes MFG_ONLY
-    goto menu_health
-)
-if /i "%HPICK%"=="A" (
-    for %%D in (dlss streamline mfg fsr D3D12) do (
-        if not exist "%ROOT%%%D" mkdir "%ROOT%%%D" >nul 2>&1
-    )
-    echo [OK] Created folders next to persia.exe.
-    pause
-    goto menu_health
-)
-if /i "%HPICK%"=="B" (
-    if exist "%ROOT%MFG_STREAMLINE_SETUP.md" (
-        start "" notepad "%ROOT%MFG_STREAMLINE_SETUP.md"
-    ) else (
-        echo [WARN] MFG_STREAMLINE_SETUP.md not found next to PERSIA-DZ.cmd.
-        pause
-    )
-    goto menu_health
-)
-if /i "%HPICK%"=="C" (
-    start "" "https://github.com/NVIDIA-RTX/Streamline/releases"
-    goto menu_health
-)
-if "%HPICK%"=="0" goto main_menu
-goto menu_health
-
-:download_runtimes
-echo.
-echo Starting SHA-256 verified runtime download ^(%~1^)...
-call :run_ps DOWNLOAD "%~1"
-if errorlevel 1 (
-    echo [WARN] Download or verification reported an error. Check your internet connection or MFG_STREAMLINE_SETUP.md.
-) else (
-    echo [OK] Runtime installation verified.
-)
-pause
-exit /b 0
-
-:clear_cache
-cls
-echo ============================================================================
-echo   Clear Shader ^& Translation Cache
-echo ============================================================================
-echo This clears "%LOCALAPPDATA%\larp\cache" ^(and portable "%ROOT%cache" if used^).
-echo Your savegames and settings.ini in "%LOCALAPPDATA%\larp\data" are NEVER touched.
-echo.
-set "YN="
-set /p "YN=Are you sure? [Y/N]: "
-if /i not "%YN%"=="Y" goto main_menu
-if exist "%LOCALAPPDATA%\larp\cache" (
-    rmdir /s /q "%LOCALAPPDATA%\larp\cache" >nul 2>&1
-    mkdir "%LOCALAPPDATA%\larp\cache" >nul 2>&1
-    echo [OK] Cleared "%LOCALAPPDATA%\larp\cache"
-)
-if exist "%ROOT%cache" (
-    rmdir /s /q "%ROOT%cache" >nul 2>&1
-    mkdir "%ROOT%cache" >nul 2>&1
-    echo [OK] Cleared portable "%ROOT%cache"
-)
-pause
-goto main_menu
-
-:write_ini_batch
-call :run_ps APPLY_GPU "%SETTINGS_INI%" "%~1|%~2|%~3|%~4"
-exit /b 0
-
-:run_ps
-setlocal
-set "PERSIA_SCRIPT=%~f0"
-set "PERSIA_ROOT=%ROOT%"
-set "PERSIA_ACTION=%~1"
-set "PERSIA_ARG1=%~2"
-set "PERSIA_ARG2=%~3"
-set "PERSIA_ARG3=%~4"
-if /i "%PERSIA_ACTION%"=="SHOW_INI" (
-    for /f "usebackq tokens=1,* delims==" %%A in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$c=[IO.File]::ReadAllText($env:PERSIA_SCRIPT);$i=$c.LastIndexOf('###PERSIA_PS_START');& ([scriptblock]::Create($c.Substring($i)))"`) do (
-        set "%%A=%%B"
-    )
-    endlocal & (
-        set "INI_RESOLUTION=%INI_RESOLUTION%"
-        set "INI_UPSCALER=%INI_UPSCALER%"
-        set "INI_UPSCALER_MODE=%INI_UPSCALER_MODE%"
-        set "INI_FRAME_GEN=%INI_FRAME_GEN%"
-        set "INI_FRAME_GEN_SRC=%INI_FRAME_GEN_SRC%"
-        set "INI_TEX_DETAIL=%INI_TEX_DETAIL%"
-        set "INI_DRAW_SCALE=%INI_DRAW_SCALE%"
-        set "INI_CROWD=%INI_CROWD%"
-        set "INI_TRAFFIC=%INI_TRAFFIC%"
-        set "INI_VRS=%INI_VRS%"
-        set "INI_SHARP=%INI_SHARP%"
-    )
-    exit /b 0
-)
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$c=[IO.File]::ReadAllText($env:PERSIA_SCRIPT);$i=$c.LastIndexOf('###PERSIA_PS_START');if($i -lt 0){exit 1};& ([scriptblock]::Create($c.Substring($i)))"
-set "PS_ERR=%ERRORLEVEL%"
-endlocal & exit /b %PS_ERR%
-
-:load_defaults
+:: === DEFAULTS ===
 set "GPU_VENDOR="
 set "GPU_TIER=low"
-set "CONSOLE_DEFAULT=series-s"
 set "GTA_DIR="
 set "SCARLETT_EXE="
-set "HW_PROFILE=auto"
+set "MFG_UNLOCKER=ON"
+set "RES_W=1920"
+set "RES_H=1080"
+set "RES_NAME=1080p Full HD"
+set "UPSCALER=dlss"
+set "UPSCALER_MODE=performance"
 set "FG_MODE=3x"
-set "MFG_UNLOCKER=on"
-set "DLSS_PRESET=k"
+set "HW_PROFILE=auto"
+set "DLSS_PRESET=K"
 set "VRS_MODE=0"
 set "ASYNC_COMPUTE=1"
 set "OVERLAY_MODE=full"
-exit /b 0
 
-:save_config
-(
-    echo @echo off
-    echo set "GPU_VENDOR=%GPU_VENDOR%"
-    echo set "GPU_TIER=%GPU_TIER%"
-    echo set "CONSOLE_DEFAULT=%CONSOLE_DEFAULT%"
-    echo set "GTA_DIR=%GTA_DIR%"
-    echo set "SCARLETT_EXE=%SCARLETT_EXE%"
-    echo set "HW_PROFILE=%HW_PROFILE%"
-    echo set "FG_MODE=%FG_MODE%"
-    echo set "MFG_UNLOCKER=%MFG_UNLOCKER%"
-    echo set "DLSS_PRESET=%DLSS_PRESET%"
-    echo set "VRS_MODE=%VRS_MODE%"
-    echo set "ASYNC_COMPUTE=%ASYNC_COMPUTE%"
-    echo set "OVERLAY_MODE=%OVERLAY_MODE%"
-) > "%CFG_FILE%"
-exit /b 0
+if exist "%CFG_FILE%" call "%CFG_FILE%"
+if not defined GPU_TIER set "GPU_TIER=low"
+if not defined DLSS_PRESET set "DLSS_PRESET=K"
+if not defined VRS_MODE set "VRS_MODE=0"
+if not defined ASYNC_COMPUTE set "ASYNC_COMPUTE=1"
+if not defined OVERLAY_MODE set "OVERLAY_MODE=full"
 
-:find_settings_ini
-set "SETTINGS_INI="
-if exist "%ROOT%data\settings.ini" (
-    set "SETTINGS_INI=%ROOT%data\settings.ini"
-    exit /b 0
+if not defined GPU_VENDOR call :GPU_WIZARD
+if not defined GTA_DIR call :CONFIG_GTA
+if not defined SCARLETT_EXE call :CONFIG_GTA
+if not exist "!SCARLETT_EXE!" call :CONFIG_GTA
+
+:: ========================================================================
+:: MAIN MENU (CYAN / GOLD THEME)
+:: ========================================================================
+:MAIN_MENU
+cls
+call :PROBE_STATUS
+call :BANNER "%CYN%" "%GLD%"
+echo   %GRY%+------------------------------------------------------------------------------+%RST%
+echo   %GRY%^|%RST%  %WHT%GPU:%RST% %CYN%!GPU_VENDOR!%RST% %GRY%(!GPU_TIER!)%RST%  %GRY%^|%RST%  %WHT%RUNTIME:%RST% %GRN%!UPSCALER! / FG !FG_MODE!%RST%  %GRY%^|%RST%  %WHT%UNLOCKER:%RST% %GLD%!MFG_UNLOCKER!%RST%
+echo   %GRY%^|%RST%  %WHT%RES:%RST% %MAG%!RES_W!x!RES_H! (!RES_NAME!)%RST%  %GRY%^|%RST%  %WHT%PROFILE:%RST% %CYN%!HW_PROFILE!%RST%  %GRY%^|%RST%  %WHT%VRS:%RST% %WHT%!VRS_LABEL!%RST%
+echo   %GRY%^|%RST%  %WHT%DLL:%RST% SDL3 !SDL3_STAT! ^| DLSS !DLSS_STAT! ^| SL !SL_STAT! ^| MFG !MFG_STAT! ^| FSR !FSR_STAT!
+echo   %GRY%^|%RST%  %WHT%GTA:%RST% %WHT%!GTA_DIR!%RST%
+echo   %GRY%+------------------------------------------------------------------------------+%RST%
+echo.
+echo                       %BG_CYN%  SELECT LAUNCH MODE  %RST%
+echo.
+echo       %CYN%[ 1 ]%RST%  %BOLD%%WHT%LAUNCH  -  XBOX SERIES S%RST%       %GRY%(Best FPS / 6GB-8GB GPUs)%RST%
+echo       %BLU%[ 2 ]%RST%  %BOLD%%WHT%LAUNCH  -  XBOX SERIES X%RST%       %GRY%(Higher Graphics / 8GB+ GPUs)%RST%
+echo       %GLD%[ 3 ]%RST%  %BOLD%%GLD%PRESET PERSIA FOR RTX 3050%RST%    %GRY%(6GB + DLSS Perf K + MFG x3)%RST%
+echo.
+echo   %GRY%------------------------------------------------------------------------------%RST%
+echo       %MAG%[ 4 ]%RST%  %BOLD%%MAG%CONFIGURE%RST%  %GRY%(GTA / Unlocker / Res 4K / GPU / Runtimes / INI / Cache)%RST%
+echo       %RED%[ 0 ]%RST%  %WHT%EXIT%RST%
+echo   %GRY%------------------------------------------------------------------------------%RST%
+echo.
+set "CH="
+set /p "CH=  %CYN%PERSIA >%RST% Choose [0-4]: "
+
+if "!CH!"=="1" goto LAUNCH_SERIES_S
+if "!CH!"=="2" goto LAUNCH_SERIES_X
+if "!CH!"=="3" goto LAUNCH_PERSIA_3050
+if "!CH!"=="4" goto CONFIG_MENU
+if "!CH!"=="0" goto END
+goto MAIN_MENU
+
+:: ========================================================================
+:: CONFIGURE MENU (MAGENTA / CYAN THEME)
+:: ========================================================================
+:CONFIG_MENU
+cls
+call :PROBE_STATUS
+call :BANNER "%MAG%" "%CYN%"
+echo                        %BG_MAG%  CONFIGURE MENU  %RST%
+echo.
+echo   %MAG%+------------------------------------------------------------------------------+%RST%
+echo   %MAG%^|%RST%  %GLD%[ 1 ]%RST%  %BOLD%%WHT%DOSSIER GTA%RST%         : %CYN%!GTA_DIR!%RST%
+echo   %MAG%^|%RST%  %GLD%[ 2 ]%RST%  %BOLD%%WHT%MFG UNLOCKER%RST%        : %GRN%!MFG_UNLOCKER!%RST%   %GRY%(Toggle ON / OFF)%RST%
+echo   %MAG%^|%RST%  %GLD%[ 3 ]%RST%  %BOLD%%WHT%RESOLUTION (4K)%RST%     : %GLD%!RES_W!x!RES_H!  (!RES_NAME!)%RST%
+echo   %MAG%^|%RST%  %GLD%[ 4 ]%RST%  %BOLD%%WHT%CHANGE GPU%RST%          : %CYN%!GPU_VENDOR! (!GPU_TIER!)%RST%   %GRY%(NVIDIA / AMD / INTEL)%RST%
+echo   %MAG%^|%RST%  %GLD%[ 5 ]%RST%  %BOLD%%WHT%RUNTIME OPTIONS%RST%     : %GRN%FG=!FG_MODE! ^| Prof=!HW_PROFILE! ^| VRS=!VRS_LABEL! ^| F9=!OVERLAY_MODE!%RST%
+echo   %MAG%^|%RST%  %GLD%[ 6 ]%RST%  %BOLD%%WHT%SETTINGS.INI EDITOR%RST% : %WHT%Edit graphics keys or open Notepad%RST%
+echo   %MAG%^|%RST%  %GLD%[ 7 ]%RST%  %BOLD%%WHT%RUNTIMES ^& HAGS%RST%     : %WHT%Auto-Download DLSS/SL/MFG/FSR/SDL3 ^& Check%RST%
+echo   %MAG%^|%RST%  %GLD%[ 8 ]%RST%  %BOLD%%WHT%CLEAR SHADER CACHE%RST%  : %GRY%(Safe: keeps saves ^& settings.ini)%RST%
+echo   %MAG%+------------------------------------------------------------------------------+%RST%
+echo.
+echo       %GRY%[ 0 ]  BACK TO MAIN MENU%RST%
+echo.
+set "CF="
+set /p "CF=  %MAG%CONFIGURE >%RST% Choose [0-8]: "
+
+if "!CF!"=="1" (call :CONFIG_GTA & goto CONFIG_MENU)
+if "!CF!"=="2" (
+    if /i "!MFG_UNLOCKER!"=="ON" (set "MFG_UNLOCKER=OFF") else (set "MFG_UNLOCKER=ON")
+    call :SAVE_CONFIG
+    goto CONFIG_MENU
 )
-for /d %%D in ("%ROOT%data\*") do (
-    if exist "%%~fD\settings.ini" (
-        set "SETTINGS_INI=%%~fD\settings.ini"
-        exit /b 0
+if "!CF!"=="3" (call :RES_MENU & goto CONFIG_MENU)
+if "!CF!"=="4" (call :GPU_WIZARD & goto CONFIG_MENU)
+if "!CF!"=="5" (call :OPTIONS_MENU & goto CONFIG_MENU)
+if "!CF!"=="6" (call :SETTINGS_EDITOR & goto CONFIG_MENU)
+if "!CF!"=="7" (call :RUNTIMES_MENU & goto CONFIG_MENU)
+if "!CF!"=="8" (call :CLEAR_CACHE & goto CONFIG_MENU)
+if "!CF!"=="0" goto MAIN_MENU
+goto CONFIG_MENU
+
+:: ========================================================================
+:: RESOLUTION TABLE MENU (GOLD / GREEN THEME - SUPPORTED SIZES UP TO 4K)
+:: ========================================================================
+:RES_MENU
+cls
+call :BANNER "%GLD%" "%GRN%"
+echo                      %BG_GLD%  SELECT RESOLUTION (UP TO 4K)  %RST%
+echo.
+echo   %GLD%+------+------------------+------------------------+-------------------------+%RST%
+echo   %GLD%^|%RST% %BOLD%%WHT%NUM%RST%  %GLD%^|%RST% %BOLD%%WHT%RESOLUTION%RST%       %GLD%^|%RST% %BOLD%%WHT%QUALITY%RST%                %GLD%^|%RST% %BOLD%%WHT%RECOMMENDED FOR%RST%         %GLD%^|%RST%
+echo   %GLD%+------+------------------+------------------------+-------------------------+%RST%
+echo   %GLD%^|%RST% %CYN%[ 1 ]%RST%%GLD%^|%RST% %WHT%1280 x 720%RST%       %GLD%^|%RST% 720p HD (16:9)         %GLD%^|%RST% Ultra Low-End / Max FPS %GLD%^|%RST%
+echo   %GLD%^|%RST% %CYN%[ 2 ]%RST%%GLD%^|%RST% %WHT%1280 x 800%RST%       %GLD%^|%RST% 800p (16:10)           %GLD%^|%RST% Handhelds / Budget PC   %GLD%^|%RST%
+echo   %GLD%^|%RST% %CYN%[ 3 ]%RST%%GLD%^|%RST% %WHT%1664 x 936%RST%       %GLD%^|%RST% 936p HD+ (16:9)        %GLD%^|%RST% Low-End 4GB-6GB GPUs    %GLD%^|%RST%
+echo   %GLD%^|%RST% %GRN%[ 4 ]%RST%%GLD%^|%RST% %GRN%1920 x 1080%RST%      %GLD%^|%RST% %GRN%1080p Full HD (16:9)%RST%   %GLD%^|%RST% %GRN%RTX 3050 6GB (Best)%RST%     %GLD%^|%RST%
+echo   %GLD%^|%RST% %CYN%[ 5 ]%RST%%GLD%^|%RST% %WHT%1920 x 1200%RST%      %GLD%^|%RST% 1200p (16:10)          %GLD%^|%RST% 16:10 Laptops/Monitors  %GLD%^|%RST%
+echo   %GLD%^|%RST% %MAG%[ 6 ]%RST%%GLD%^|%RST% %WHT%2560 x 1440%RST%      %GLD%^|%RST% 1440p 2K QHD (16:9)    %GLD%^|%RST% Mid / High-End 8GB+     %GLD%^|%RST%
+echo   %GLD%^|%RST% %MAG%[ 7 ]%RST%%GLD%^|%RST% %WHT%3440 x 1440%RST%      %GLD%^|%RST% 1440p Ultrawide 21:9   %GLD%^|%RST% High-End Ultrawide      %GLD%^|%RST%
+echo   %GLD%^|%RST% %RED%[ 8 ]%RST%%GLD%^|%RST% %BOLD%%GLD%3840 x 2160%RST%      %GLD%^|%RST% %BOLD%%GLD%2160p 4K UHD (16:9)%RST%    %GLD%^|%RST% %GLD%4K Displays / 12GB+%RST%     %GLD%^|%RST%
+echo   %GLD%+------+------------------+------------------------+-------------------------+%RST%
+echo.
+echo       %GRY%[ 0 ]  CANCEL / BACK%RST%
+echo.
+set "RCH="
+set /p "RCH=  %GLD%RESOLUTION >%RST% Choose Number [0-8]: "
+
+if "!RCH!"=="0" exit /b 0
+set "RES_OK=0"
+if "!RCH!"=="1" (set "RES_W=1280" & set "RES_H=720"  & set "RES_NAME=720p HD"         & set "RES_OK=1")
+if "!RCH!"=="2" (set "RES_W=1280" & set "RES_H=800"  & set "RES_NAME=800p 16:10"      & set "RES_OK=1")
+if "!RCH!"=="3" (set "RES_W=1664" & set "RES_H=936"  & set "RES_NAME=936p HD+"        & set "RES_OK=1")
+if "!RCH!"=="4" (set "RES_W=1920" & set "RES_H=1080" & set "RES_NAME=1080p Full HD"   & set "RES_OK=1")
+if "!RCH!"=="5" (set "RES_W=1920" & set "RES_H=1200" & set "RES_NAME=1200p 16:10"     & set "RES_OK=1")
+if "!RCH!"=="6" (set "RES_W=2560" & set "RES_H=1440" & set "RES_NAME=1440p 2K QHD"    & set "RES_OK=1")
+if "!RCH!"=="7" (set "RES_W=3440" & set "RES_H=1440" & set "RES_NAME=1440p Ultrawide" & set "RES_OK=1")
+if "!RCH!"=="8" (set "RES_W=3840" & set "RES_H=2160" & set "RES_NAME=4K UHD"          & set "RES_OK=1")
+
+if "!RES_OK!"=="0" goto RES_MENU
+
+call :SAVE_CONFIG
+echo.
+echo   %GRN%[OK] Resolution set to !RES_W!x!RES_H! (!RES_NAME!) via LARP_RESOLUTION.%RST%
+timeout /t 1 >nul 2>&1
+exit /b 0
+
+:: ========================================================================
+:: GPU SELECTION WIZARD -> AUTO-FILL RECOMMENDED RUNTIME
+:: ========================================================================
+:GPU_WIZARD
+cls
+call :BANNER "%GRN%" "%GLD%"
+echo                     %BG_GRN%  STEP 1: SELECT YOUR GPU  %RST%
+echo.
+echo   %WHT%Choose your Graphics Card to auto-configure the best Runtime:%RST%
+echo.
+echo       %GRN%[ 1 ]%RST%  %BOLD%%GRN%NVIDIA%RST%   %WHT%(RTX 20 / 30 / 40 / 50)%RST%  %GRY%-^> DLSS K + Streamline + MFG x3 + Unlocker%RST%
+echo       %RED%[ 2 ]%RST%  %BOLD%%RED%AMD%RST%      %WHT%(Radeon RX)%RST%              %GRY%-^> FSR + Async Compute%RST%
+echo       %BLU%[ 3 ]%RST%  %BOLD%%BLU%INTEL%RST%    %WHT%(Arc / Integrated)%RST%       %GRY%-^> FSR + Low-VRAM Safe Mode%RST%
+echo.
+set "GCH="
+set /p "GCH=  %GRN%GPU >%RST% Choose [1-3]: "
+
+if "!GCH!"=="1" goto GPU_NVIDIA
+if "!GCH!"=="2" goto GPU_AMD
+if "!GCH!"=="3" goto GPU_INTEL
+goto GPU_WIZARD
+
+:GPU_NVIDIA
+set "GPU_VENDOR=NVIDIA"
+echo.
+echo   %WHT%Select NVIDIA VRAM Tier:%RST%
+echo       %CYN%[ 1 ]%RST%  6-8 GB Low-End  %GRY%(RTX 3050 6GB, 2060, 3060, 4050 - Series S / PERSIA)%RST%
+echo       %GLD%[ 2 ]%RST%  10 GB+ High-End %GRY%(RTX 3080, 4070, 4080, 5070+ - Series X / Auto)%RST%
+set "VCH="
+set /p "VCH=  %GRN%VRAM >%RST% Choose [1-2]: "
+if "!VCH!"=="2" (
+    set "GPU_TIER=high"
+    set "HW_PROFILE=auto"
+    set "UPSCALER_MODE=quality"
+) else (
+    set "GPU_TIER=low"
+    set "HW_PROFILE=persia"
+    set "UPSCALER_MODE=performance"
+)
+set "UPSCALER=dlss"
+set "FG_MODE=3x"
+set "MFG_UNLOCKER=ON"
+set "DLSS_PRESET=K"
+set "VRS_MODE=0"
+set "ASYNC_COMPUTE=1"
+goto GPU_SAVE_AND_CHECK
+
+:GPU_AMD
+set "GPU_VENDOR=AMD"
+echo.
+echo   %WHT%Select AMD Radeon VRAM Tier:%RST%
+echo       %CYN%[ 1 ]%RST%  6-8 GB Low-End  %GRY%(RX 6600, 7600 - Series S / PERSIA)%RST%
+echo       %GLD%[ 2 ]%RST%  10 GB+ High-End %GRY%(RX 6700 XT, 7800 XT+ - Series X / Auto)%RST%
+set "VCH="
+set /p "VCH=  %RED%VRAM >%RST% Choose [1-2]: "
+if "!VCH!"=="2" (
+    set "GPU_TIER=high"
+    set "HW_PROFILE=auto"
+    set "UPSCALER_MODE=quality"
+) else (
+    set "GPU_TIER=low"
+    set "HW_PROFILE=persia"
+    set "UPSCALER_MODE=performance"
+)
+set "UPSCALER=fsr"
+set "FG_MODE=off"
+set "MFG_UNLOCKER=OFF"
+set "DLSS_PRESET=default"
+set "VRS_MODE=0"
+set "ASYNC_COMPUTE=1"
+goto GPU_SAVE_AND_CHECK
+
+:GPU_INTEL
+set "GPU_VENDOR=INTEL"
+set "GPU_TIER=low"
+set "UPSCALER=fsr"
+set "UPSCALER_MODE=performance"
+set "FG_MODE=off"
+set "MFG_UNLOCKER=OFF"
+set "HW_PROFILE=persia"
+set "DLSS_PRESET=default"
+set "VRS_MODE=0"
+set "ASYNC_COMPUTE=1"
+
+:GPU_SAVE_AND_CHECK
+
+call :SAVE_CONFIG
+call :FIND_SETTINGS_INI
+echo.
+echo   %GRN%[OK] Runtime saved for !GPU_VENDOR! (!GPU_TIER!): !UPSCALER! (!UPSCALER_MODE!) / FG !FG_MODE! / Unlocker !MFG_UNLOCKER!%RST%
+echo.
+set "ASK_INI="
+set /p "ASK_INI=  Write recommended settings to settings.ini (creates .bak first)? [Y/N]: "
+if /i "!ASK_INI!"=="Y" (
+    call :RUN_PS APPLY_GPU "!SETTINGS_INI!" "!GPU_VENDOR!|!UPSCALER!|!UPSCALER_MODE!|!FG_MODE!"
+)
+
+call :PROBE_STATUS
+set "NEED_DL=0"
+if "!SDL3_STAT!"=="[MISSING]" set "NEED_DL=1"
+if /i "!GPU_VENDOR!"=="NVIDIA" (
+    if "!DLSS_STAT!"=="[MISSING]" set "NEED_DL=1"
+    if "!SL_STAT!"=="[MISSING]" set "NEED_DL=1"
+    if "!MFG_STAT!"=="[MISSING]" set "NEED_DL=1"
+) else (
+    if "!FSR_STAT!"=="[MISSING]" set "NEED_DL=1"
+)
+if "!NEED_DL!"=="1" (
+    echo.
+    set "ASK_DL="
+    set /p "ASK_DL=  Required !GPU_VENDOR! runtime DLLs are missing. Download ^& verify now? [Y/N]: "
+    if /i "!ASK_DL!"=="Y" (
+        if /i "!GPU_VENDOR!"=="NVIDIA" (call :DOWNLOAD_PACK NVIDIA_PACK) else (call :DOWNLOAD_PACK AMD_PACK)
     )
+)
+timeout /t 1 >nul 2>&1
+exit /b 0
+
+:: ========================================================================
+:: GTA FOLDER & SCARLETT EXE SETUP (DRAG & DROP + ! SAFE)
+:: ========================================================================
+:CONFIG_GTA
+cls
+call :BANNER "%MAG%" "%GLD%"
+echo                     %BG_MAG%  CONFIGURE GTA FOLDER  %RST%
+echo.
+echo   %GRY%Tip: You can DRAG ^& DROP your GTA folder directly into this window.%RST%
+echo.
+
+:ASK_GTA
+setlocal DisableDelayedExpansion
+set "IN_DIR="
+set /p "IN_DIR=  GTA > Paste or Drop GTA Folder (e.g. C:\GTA): "
+if not defined IN_DIR (endlocal & goto ASK_GTA)
+set "IN_DIR=%IN_DIR:"=%"
+if "%IN_DIR:~-1%"=="\" set "IN_DIR=%IN_DIR:~0,-1%"
+if not exist "%IN_DIR%\" (
+    echo   [ERR] Folder not found: "%IN_DIR%"
+    endlocal
+    goto ASK_GTA
+)
+for /f "delims=" %%A in ("%IN_DIR%") do endlocal & set "GTA_DIR=%%~A"
+
+if exist "!GTA_DIR!\game_scarlett_master.exe" (
+    set "SCARLETT_EXE=!GTA_DIR!\game_scarlett_master.exe"
+    echo   %GRN%[OK] Auto-detected: !SCARLETT_EXE!%RST%
+    goto GTA_DONE
+)
+
+:ASK_EXE
+setlocal DisableDelayedExpansion
+set "IN_EXE="
+set /p "IN_EXE=  EXE > Paste or Drop game_scarlett_master.exe: "
+if not defined IN_EXE (endlocal & goto ASK_EXE)
+set "IN_EXE=%IN_EXE:"=%"
+if not exist "%IN_EXE%" (
+    echo   [ERR] File not found: "%IN_EXE%"
+    endlocal
+    goto ASK_EXE
+)
+for /f "delims=" %%A in ("%IN_EXE%") do endlocal & set "SCARLETT_EXE=%%~A"
+
+:GTA_DONE
+call :SAVE_CONFIG
+timeout /t 1 >nul 2>&1
+exit /b 0
+
+:: ========================================================================
+:: RUNTIME OPTIONS SUBMENU
+:: ========================================================================
+:OPTIONS_MENU
+cls
+call :PROBE_STATUS
+call :BANNER "%MAG%" "%CYN%"
+echo                        %BG_MAG%  RUNTIME OPTIONS  %RST%
+echo.
+echo   %MAG%+------------------------------------------------------------------------------+%RST%
+echo   %MAG%^|%RST%  %GLD%[ 1 ]%RST%  %WHT%Frame Generation / MFG%RST% : %GRN%!FG_MODE!%RST%   %GRY%(off -^> 2x -^> 3x -^> 4x)%RST%
+echo   %MAG%^|%RST%  %GLD%[ 2 ]%RST%  %WHT%MFG Unlocker%RST%           : %GLD%!MFG_UNLOCKER!%RST%
+echo   %MAG%^|%RST%  %GLD%[ 3 ]%RST%  %WHT%Hardware Profile%RST%       : %CYN%!HW_PROFILE!%RST%   %GRY%(auto / persia)%RST%
+echo   %MAG%^|%RST%  %GLD%[ 4 ]%RST%  %WHT%DLSS Preset%RST%            : %CYN%!DLSS_PRESET!%RST%   %GRY%(K / default)%RST%
+echo   %MAG%^|%RST%  %GLD%[ 5 ]%RST%  %WHT%VRS Mode%RST%               : %WHT%!VRS_LABEL!%RST%   %GRY%(OFF recommended for sharp geo)%RST%
+echo   %MAG%^|%RST%  %GLD%[ 6 ]%RST%  %WHT%Async Compute%RST%          : %WHT%!ASYNC_LABEL!%RST%
+echo   %MAG%^|%RST%  %GLD%[ 7 ]%RST%  %WHT%F9 Perf Overlay%RST%        : %WHT%!OVERLAY_MODE!%RST%   %GRY%(full / simple / off)%RST%
+echo   %MAG%+------------------------------------------------------------------------------+%RST%
+echo.
+echo       %GRY%[ 0 ]  BACK%RST%
+echo.
+set "OP="
+set /p "OP=  %MAG%OPTIONS >%RST% Choose [0-7]: "
+if "!OP!"=="0" exit /b 0
+if "!OP!"=="1" (
+    if /i "!FG_MODE!"=="off" (set "FG_MODE=2x") else if /i "!FG_MODE!"=="2x" (set "FG_MODE=3x") else if /i "!FG_MODE!"=="3x" (set "FG_MODE=4x") else (set "FG_MODE=off")
+)
+if "!OP!"=="2" (if /i "!MFG_UNLOCKER!"=="ON" (set "MFG_UNLOCKER=OFF") else (set "MFG_UNLOCKER=ON"))
+if "!OP!"=="3" (if /i "!HW_PROFILE!"=="persia" (set "HW_PROFILE=auto") else (set "HW_PROFILE=persia"))
+if "!OP!"=="4" (if /i "!DLSS_PRESET!"=="K" (set "DLSS_PRESET=default") else (set "DLSS_PRESET=K"))
+if "!OP!"=="5" (if "!VRS_MODE!"=="1" (set "VRS_MODE=0") else (set "VRS_MODE=1"))
+if "!OP!"=="6" (if "!ASYNC_COMPUTE!"=="1" (set "ASYNC_COMPUTE=0") else (set "ASYNC_COMPUTE=1"))
+if "!OP!"=="7" (
+    if /i "!OVERLAY_MODE!"=="full" (set "OVERLAY_MODE=simple") else if /i "!OVERLAY_MODE!"=="simple" (set "OVERLAY_MODE=off") else (set "OVERLAY_MODE=full")
+)
+call :SAVE_CONFIG
+goto OPTIONS_MENU
+
+:: ========================================================================
+:: DIRECT CMD SETTINGS.INI EDITOR + NOTEPAD
+:: ========================================================================
+:SETTINGS_EDITOR
+cls
+call :FIND_SETTINGS_INI
+call :RUN_PS SHOW_INI "!SETTINGS_INI!"
+call :BANNER "%CYN%" "%GLD%"
+echo   %WHT%Target:%RST% %GRY%!SETTINGS_INI!%RST%
+echo   %CYN%+------------------------------------------------------------------------------+%RST%
+echo   %CYN%^|%RST%  %GLD%[ 1 ]%RST%  upscaler            : %WHT%!INI_UPSCALER!%RST%   %GRY%(dlss / fsr / xess / off)%RST%
+echo   %CYN%^|%RST%  %GLD%[ 2 ]%RST%  upscaler_mode       : %WHT%!INI_UPSCALER_MODE!%RST%   %GRY%(performance / balanced / quality / native)%RST%
+echo   %CYN%^|%RST%  %GLD%[ 3 ]%RST%  frame_generation    : %WHT%!INI_FRAME_GEN!%RST%   %GRY%(off / 2x / 3x / 4x)%RST%
+echo   %CYN%^|%RST%  %GLD%[ 4 ]%RST%  frame_generator     : %WHT%!INI_FRAME_GEN_SRC!%RST%   %GRY%(dlss / fsr / xess)%RST%
+echo   %CYN%^|%RST%  %GLD%[ 5 ]%RST%  texture_detail      : %WHT%!INI_TEX_DETAIL!%RST%   %GRY%(full / 1 level down / 2 levels down)%RST%
+echo   %CYN%^|%RST%  %GLD%[ 6 ]%RST%  draw_scale          : %WHT%!INI_DRAW_SCALE!%RST%   %GRY%(70%% / 80%% / 90%% / 100%%)%RST%
+echo   %CYN%^|%RST%  %GLD%[ 7 ]%RST%  vrs_enabled         : %WHT%!INI_VRS!%RST%   %GRY%(off / on)%RST%
+echo   %CYN%^|%RST%  %GLD%[ 8 ]%RST%  upscaler_sharpening : %WHT%!INI_SHARP!%RST%   %GRY%(off / 0.1 / 0.2 / 0.3 / 0.5)%RST%
+echo   %CYN%^|%RST%  %GLD%[ N ]%RST%  Open settings.ini in Notepad
+echo   %CYN%+------------------------------------------------------------------------------+%RST%
+echo       %GRY%[ 0 ]  BACK%RST%
+echo.
+set "ED="
+set /p "ED=  %CYN%INI >%RST% Choose [0-8 / N]: "
+if "!ED!"=="0" exit /b 0
+if /i "!ED!"=="N" (
+    if exist "!SETTINGS_INI!" (start "" notepad "!SETTINGS_INI!") else (echo   %RED%[WARN] settings.ini not created yet.%RST% & pause)
+    goto SETTINGS_EDITOR
+)
+if "!ED!"=="1" call :EDIT_KEY picture upscaler "dlss / fsr / xess / off"
+if "!ED!"=="2" call :EDIT_KEY picture upscaler_mode "performance / balanced / quality / native / ultra quality"
+if "!ED!"=="3" call :EDIT_KEY picture frame_generation "off / 2x / 3x / 4x"
+if "!ED!"=="4" call :EDIT_KEY picture frame_generator "dlss / fsr / xess"
+if "!ED!"=="5" call :EDIT_KEY picture texture_detail "full / 1 level down / 2 levels down"
+if "!ED!"=="6" call :EDIT_KEY picture draw_scale "70%% / 80%% / 90%% / 100%%"
+if "!ED!"=="7" call :EDIT_KEY untested vrs_enabled "off / on"
+if "!ED!"=="8" call :EDIT_KEY picture upscaler_sharpening "off / 0.1 / 0.2 / 0.3 / 0.5 / 0.8 / 1"
+goto SETTINGS_EDITOR
+
+:EDIT_KEY
+echo.
+echo   Choices for [%~1] %~2: %~3
+set "EVAL="
+set /p "EVAL=  New value (blank=cancel): "
+if not defined EVAL exit /b 0
+call :RUN_PS SET_INI "!SETTINGS_INI!" "%~1" "%~2=!EVAL!"
+timeout /t 1 >nul 2>&1
+exit /b 0
+
+:: ========================================================================
+:: RUNTIME AUTO-DOWNLOADER & HAGS HEALTH CHECK
+:: ========================================================================
+:RUNTIMES_MENU
+cls
+call :PROBE_STATUS
+call :BANNER "%GRN%" "%CYN%"
+echo                    %BG_GRN%  RUNTIMES AUTO-DOWNLOADER ^& HEALTH  %RST%
+echo.
+echo   %WHT%Windows HAGS (HwSchMode=2):%RST% !HAGS_STAT!
+echo   %GRY%Folder: %APP_DIR%%RST%
+echo   - SDL3.dll                         : !SDL3_STAT!
+echo   - D3D12\D3D12Core.dll              : !D3D12_STAT!
+echo   - dlss\nvngx_dlss.dll              : !DLSS_STAT!
+echo   - streamline\sl.interposer.dll     : !SL_STAT!  ^(sl.dlss_g: !SL_DLSSG_STAT!^)
+echo   - mfg\MFGUnlocker.dll              : !MFG_STAT!
+echo   - fsr\amd_fidelityfx_loader_dx12   : !FSR_STAT!
+echo.
+echo       %GRN%[ 1 ]%RST%  Download NVIDIA Pack   %GRY%(SDL3 + D3D12 + DLSS + Streamline + MFG)%RST%
+echo       %RED%[ 2 ]%RST%  Download AMD/Intel Pack %GRY%(SDL3 + D3D12 + FSR 2.4.0)%RST%
+echo       %GLD%[ 3 ]%RST%  Download MFG-Unlocker v1.7.3 Only
+echo       %CYN%[ B ]%RST%  Open MFG_STREAMLINE_SETUP.md
+echo       %GRY%[ 0 ]  BACK%RST%
+echo.
+set "HP="
+set /p "HP=  %GRN%RUNTIME >%RST% Choose [0-3 / B]: "
+if "!HP!"=="0" exit /b 0
+if "!HP!"=="1" (call :DOWNLOAD_PACK NVIDIA_PACK & goto RUNTIMES_MENU)
+if "!HP!"=="2" (call :DOWNLOAD_PACK AMD_PACK & goto RUNTIMES_MENU)
+if "!HP!"=="3" (call :DOWNLOAD_PACK MFG_ONLY & goto RUNTIMES_MENU)
+if /i "!HP!"=="B" (if exist "%APP_DIR%MFG_STREAMLINE_SETUP.md" start "" notepad "%APP_DIR%MFG_STREAMLINE_SETUP.md")
+goto RUNTIMES_MENU
+
+:DOWNLOAD_PACK
+echo.
+echo   Downloading ^& SHA-256 verifying %~1...
+call :RUN_PS DOWNLOAD "%~1"
+if errorlevel 1 (
+    echo   %RED%[WARN] Download/verification failed. Check internet connection.%RST%
+) else (
+    echo   %GRN%[OK] %~1 installed and SHA-256 verified.%RST%
+)
+pause
+exit /b 0
+
+:: ========================================================================
+:: CLEAR SHADER CACHE (SAFE)
+:: ========================================================================
+:CLEAR_CACHE
+cls
+call :BANNER "%RED%" "%GLD%"
+echo   %WHT%This clears "%LOCALAPPDATA%\larp\cache" (and "%APP_DIR%cache" if present).%RST%
+echo   %GRN%Your savegames and settings.ini are NEVER touched.%RST%
+echo.
+set "CYN_YN="
+set /p "CYN_YN=  Clear shader cache now? [Y/N]: "
+if /i not "!CYN_YN!"=="Y" exit /b 0
+if exist "%LOCALAPPDATA%\larp\cache" (
+    rmdir /s /q "%LOCALAPPDATA%\larp\cache" >nul 2>&1
+    mkdir "%LOCALAPPDATA%\larp\cache" >nul 2>&1
+    echo   %GRN%[OK] Cleared %LOCALAPPDATA%\larp\cache%RST%
+)
+if exist "%APP_DIR%cache" (
+    rmdir /s /q "%APP_DIR%cache" >nul 2>&1
+    mkdir "%APP_DIR%cache" >nul 2>&1
+    echo   %GRN%[OK] Cleared %APP_DIR%cache%RST%
+)
+pause
+exit /b 0
+
+:: ========================================================================
+:: 3 LAUNCH MODES
+:: ========================================================================
+:LAUNCH_SERIES_S
+set "LAUNCH_CONSOLE=series-s"
+set "LAUNCH_LABEL=XBOX SERIES S"
+set "IS_PERSIA_PRESET=0"
+goto DO_LAUNCH
+
+:LAUNCH_SERIES_X
+set "LAUNCH_CONSOLE=series-x"
+set "LAUNCH_LABEL=XBOX SERIES X"
+set "IS_PERSIA_PRESET=0"
+goto DO_LAUNCH
+
+:LAUNCH_PERSIA_3050
+set "LAUNCH_CONSOLE=series-s"
+set "LAUNCH_LABEL=PRESET PERSIA FOR RTX 3050 (6GB + MFG x3)"
+set "IS_PERSIA_PRESET=1"
+goto DO_LAUNCH
+
+:DO_LAUNCH
+if not exist "%APP_DIR%persia.exe" (
+    echo.
+    echo   %RED%[ERR] persia.exe not found in: %APP_DIR%%RST%
+    pause
+    goto MAIN_MENU
+)
+if not exist "!SCARLETT_EXE!" (
+    echo   %RED%[ERR] game_scarlett_master.exe not found! Re-configuring...%RST%
+    call :CONFIG_GTA
+)
+
+call :PROBE_STATUS
+if "!SDL3_STAT!"=="[MISSING]" (
+    cls
+    call :BANNER "%RED%" "%GLD%"
+    echo   %RED%[ERROR] SDL3.dll is missing next to persia.exe!%RST%
+    echo   %WHT%persia.exe cannot start without SDL3.dll.%RST%
+    echo.
+    set "SDL_DL="
+    set /p "SDL_DL=  Download required runtimes now? [Y/N]: "
+    if /i "!SDL_DL!"=="Y" (
+        if /i "!GPU_VENDOR!"=="NVIDIA" (call :DOWNLOAD_PACK NVIDIA_PACK) else (call :DOWNLOAD_PACK AMD_PACK)
+    ) else (
+        goto MAIN_MENU
+    )
+)
+
+set "EFF_FG=!FG_MODE!"
+set "EFF_PROF=!HW_PROFILE!"
+set "EFF_PRESET=!DLSS_PRESET!"
+set "EFF_VRS=!VRS_MODE!"
+set "EFF_UNLOCKER=!MFG_UNLOCKER!"
+
+if "!IS_PERSIA_PRESET!"=="1" (
+    set "EFF_PROF=persia"
+    set "EFF_PRESET=K"
+    set "EFF_VRS=0"
+    if /i "!GPU_VENDOR!"=="NVIDIA" (
+        set "EFF_FG=3x"
+        set "EFF_UNLOCKER=ON"
+    ) else (
+        set "EFF_FG=off"
+        set "EFF_UNLOCKER=OFF"
+    )
+    call :FIND_SETTINGS_INI
+    call :APPLY_PRESET_INI
+)
+
+set "TEMP_FG_OFF=0"
+if /i not "!EFF_FG!"=="off" if /i "!GPU_VENDOR!"=="NVIDIA" (
+    call :PROBE_STATUS
+    if "!SL_STAT!"=="[MISSING]" goto WARN_MISSING_FG
+    if /i "!EFF_UNLOCKER!"=="ON" if "!MFG_STAT!"=="[MISSING]" if /i not "!EFF_FG!"=="2x" goto WARN_MISSING_FG
+)
+goto EXEC_GAME
+
+:WARN_MISSING_FG
+cls
+call :BANNER "%GLD%" "%RED%"
+echo   %GLD%[WARNING] Frame Generation (!EFF_FG!) needs Streamline DLLs in streamline\%RST%
+echo   %GLD%and (for RTX 20/30 3x/4x) MFGUnlocker.dll in mfg\.%RST%
+echo   %WHT%Status:%RST% DLSS !DLSS_STAT! ^| Streamline !SL_STAT! ^| MFG !MFG_STAT!
+echo.
+echo       %GRN%[ D ]%RST%  Auto-Download ^& Verify Missing NVIDIA Pack Now
+echo       %CYN%[ N ]%RST%  Launch Native Instead (FG=off for this session)
+echo       %WHT%[ C ]%RST%  Continue Launching Anyway
+echo       %GRY%[ B ]%RST%  Back to Main Menu
+echo.
+set "FGP="
+set /p "FGP=  %GLD%FG >%RST% Select [D/N/C/B]: "
+if /i "!FGP!"=="D" (call :DOWNLOAD_PACK NVIDIA_PACK & goto MAIN_MENU)
+if /i "!FGP!"=="N" (set "TEMP_FG_OFF=1" & goto EXEC_GAME)
+if /i "!FGP!"=="C" goto EXEC_GAME
+goto MAIN_MENU
+
+:EXEC_GAME
+if "!TEMP_FG_OFF!"=="1" set "EFF_FG=off"
+cls
+call :BANNER "%CYN%" "%GLD%"
+echo   %GRN%==============================================================================%RST%
+echo     %BOLD%%WHT%LAUNCHING:%RST% %GLD%!LAUNCH_LABEL!%RST%
+echo     %WHT%GPU:%RST% %CYN%!GPU_VENDOR!%RST%  %GRY%^|%RST%  %WHT%RES:%RST% %MAG%!RES_W!x!RES_H!%RST%  %GRY%^|%RST%  %WHT%FG:%RST% %GRN%!EFF_FG!%RST%  %GRY%^|%RST%  %WHT%PROF:%RST% %CYN%!EFF_PROF!%RST%
+echo   %GRN%==============================================================================%RST%
+echo.
+
+setlocal DisableDelayedExpansion
+set "LARP_GAME_DIR=%GTA_DIR%"
+set "LARP_RESOLUTION=%RES_W%x%RES_H%"
+set "LARP_HARDWARE_PROFILE=%EFF_PROF%"
+set "LARP_PERSIA_VRS=%EFF_VRS%"
+set "LARP_ASYNC_COMPUTE=%ASYNC_COMPUTE%"
+set "LARP_PERF_OVERLAY=%OVERLAY_MODE%"
+set "LARP_DLSS_PATH="
+set "LARP_STREAMLINE_DIR="
+set "LARP_FSR_PATH="
+set "LARP_MFG_UNLOCKER="
+set "LARP_FRAME_GENERATION="
+set "LARP_FRAME_GENERATOR="
+set "LARP_DLSS_PRESET="
+
+if /i "%GPU_VENDOR%"=="NVIDIA" (
+    if /i "%EFF_PRESET%"=="K" set "LARP_DLSS_PRESET=K"
+    if exist "%APP_DIR%dlss\nvngx_dlss.dll" set "LARP_DLSS_PATH=%APP_DIR%dlss"
+    if exist "%APP_DIR%streamline\sl.interposer.dll" set "LARP_STREAMLINE_DIR=%APP_DIR%streamline"
+)
+if exist "%APP_DIR%fsr\amd_fidelityfx_loader_dx12.dll" set "LARP_FSR_PATH=%APP_DIR%fsr"
+
+if /i "%EFF_FG%"=="off" (
+    set "LARP_FRAME_GENERATION=off"
+) else (
+    set "LARP_FRAME_GENERATION=%EFF_FG%"
+    if /i "%GPU_VENDOR%"=="NVIDIA" (
+        set "LARP_FRAME_GENERATOR=dlss"
+        if /i "%EFF_UNLOCKER%"=="ON" (
+            if exist "%APP_DIR%mfg\MFGUnlocker.dll" (
+                set "LARP_MFG_UNLOCKER=%APP_DIR%mfg\MFGUnlocker.dll"
+            ) else if exist "%APP_DIR%MFGUnlocker.dll" (
+                set "LARP_MFG_UNLOCKER=%APP_DIR%MFGUnlocker.dll"
+            )
+        )
+    ) else (
+        set "LARP_FRAME_GENERATOR=fsr"
+    )
+)
+
+pushd "%APP_DIR%"
+"%APP_DIR%persia.exe" run "%SCARLETT_EXE%" --execute --console %LAUNCH_CONSOLE%
+set "EXIT_CODE=%ERRORLEVEL%"
+popd
+endlocal & set "EXIT_CODE=%EXIT_CODE%"
+
+if not "!EXIT_CODE!"=="0" (
+    echo.
+    echo   %RED%[WARN] persia.exe exited with code !EXIT_CODE!.%RST%
+    pause
+)
+goto MAIN_MENU
+
+:: ========================================================================
+:: CENTERED BIG ASCII BANNER: "PERSIA" + "MADE BY VENOM"
+:: ========================================================================
+:BANNER
+set "B_C1=%~1"
+set "B_C2=%~2"
+echo.
+echo %BOLD%%B_C1%         #######  #######  ######    #####   ###     ###%RST%
+echo %BOLD%%B_C1%         ##    ## ##       ##   ##  ##   ##  ###    ## ##%RST%
+echo %BOLD%%B_C1%         #######  #####    ######    ####    ###   #######%RST%
+echo %BOLD%%B_C1%         ##       ##       ##   ##      ##   ###   ##   ##%RST%
+echo %BOLD%%B_C1%         ##       #######  ##    ## #####    ###   ##   ##%RST%
+echo.
+echo %BOLD%%B_C2%                             MADE BY VENOM%RST%
+echo.
+exit /b 0
+
+:: ========================================================================
+:: HELPERS: SAVE CONFIG / FIND SETTINGS.INI / PROBE STATUS / APPLY PRESET
+:: ========================================================================
+:SAVE_CONFIG
+setlocal DisableDelayedExpansion
+(
+echo @echo off
+echo set "GPU_VENDOR=%GPU_VENDOR%"
+echo set "GPU_TIER=%GPU_TIER%"
+echo set "GTA_DIR=%GTA_DIR%"
+echo set "SCARLETT_EXE=%SCARLETT_EXE%"
+echo set "MFG_UNLOCKER=%MFG_UNLOCKER%"
+echo set "RES_W=%RES_W%"
+echo set "RES_H=%RES_H%"
+echo set "RES_NAME=%RES_NAME%"
+echo set "UPSCALER=%UPSCALER%"
+echo set "UPSCALER_MODE=%UPSCALER_MODE%"
+echo set "FG_MODE=%FG_MODE%"
+echo set "HW_PROFILE=%HW_PROFILE%"
+echo set "DLSS_PRESET=%DLSS_PRESET%"
+echo set "VRS_MODE=%VRS_MODE%"
+echo set "ASYNC_COMPUTE=%ASYNC_COMPUTE%"
+echo set "OVERLAY_MODE=%OVERLAY_MODE%"
+) > "%CFG_FILE%"
+endlocal
+exit /b 0
+
+:FIND_SETTINGS_INI
+set "SETTINGS_INI="
+if exist "%APP_DIR%data\settings.ini" (set "SETTINGS_INI=%APP_DIR%data\settings.ini" & exit /b 0)
+for /d %%D in ("%APP_DIR%data\*") do (
+    if exist "%%~fD\settings.ini" (set "SETTINGS_INI=%%~fD\settings.ini" & exit /b 0)
 )
 for /d %%D in ("%LOCALAPPDATA%\larp\data\*") do (
-    if exist "%%~fD\settings.ini" (
-        set "SETTINGS_INI=%%~fD\settings.ini"
-        exit /b 0
-    )
+    if exist "%%~fD\settings.ini" (set "SETTINGS_INI=%%~fD\settings.ini" & exit /b 0)
 )
 set "SETTINGS_INI=%LOCALAPPDATA%\larp\data\7952987A\settings.ini"
 exit /b 0
 
-:probe_status
-if "%VRS_MODE%"=="1" (set "VRS_LABEL=ON") else (set "VRS_LABEL=OFF")
-if "%ASYNC_COMPUTE%"=="1" (set "ASYNC_LABEL=ON") else (set "ASYNC_LABEL=OFF")
-if exist "%ROOT%dlss\nvngx_dlss.dll" (set "DLSS_STAT=[OK]") else (set "DLSS_STAT=[MISSING]")
-if exist "%ROOT%streamline\sl.interposer.dll" (set "SL_STAT=[OK]") else (set "SL_STAT=[MISSING]")
-if exist "%ROOT%streamline\sl.dlss_g.dll" (set "SL_DLSSG_STAT=[OK]") else (set "SL_DLSSG_STAT=[MISSING]")
-if exist "%ROOT%mfg\MFGUnlocker.dll" (set "MFG_STAT=[OK]") else (set "MFG_STAT=[MISSING]")
-if exist "%ROOT%fsr\amd_fidelityfx_loader_dx12.dll" (set "FSR_STAT=[OK]") else (set "FSR_STAT=[MISSING]")
-if exist "%ROOT%D3D12\D3D12Core.dll" (set "D3D12_STAT=[OK]") else (set "D3D12_STAT=[MISSING]")
-if exist "%ROOT%SDL3.dll" (set "SDL3_STAT=[OK]") else (set "SDL3_STAT=[MISSING]")
-set "HAGS_STAT=[WARN] Disabled (enable in Display Settings)"
+:PROBE_STATUS
+if "!VRS_MODE!"=="1" (set "VRS_LABEL=ON") else (set "VRS_LABEL=OFF")
+if "!ASYNC_COMPUTE!"=="1" (set "ASYNC_LABEL=ON") else (set "ASYNC_LABEL=OFF")
+if exist "%APP_DIR%SDL3.dll" (set "SDL3_STAT=[OK]") else (set "SDL3_STAT=[MISSING]")
+if exist "%APP_DIR%D3D12\D3D12Core.dll" (set "D3D12_STAT=[OK]") else (set "D3D12_STAT=[MISSING]")
+if exist "%APP_DIR%dlss\nvngx_dlss.dll" (set "DLSS_STAT=[OK]") else (set "DLSS_STAT=[MISSING]")
+if exist "%APP_DIR%streamline\sl.interposer.dll" (set "SL_STAT=[OK]") else (set "SL_STAT=[MISSING]")
+if exist "%APP_DIR%streamline\sl.dlss_g.dll" (set "SL_DLSSG_STAT=[OK]") else (set "SL_DLSSG_STAT=[MISSING]")
+if exist "%APP_DIR%mfg\MFGUnlocker.dll" (set "MFG_STAT=[OK]") else if exist "%APP_DIR%MFGUnlocker.dll" (set "MFG_STAT=[OK]") else (set "MFG_STAT=[MISSING]")
+if exist "%APP_DIR%fsr\amd_fidelityfx_loader_dx12.dll" (set "FSR_STAT=[OK]") else (set "FSR_STAT=[MISSING]")
+set "HAGS_STAT=[WARN] Disabled"
 for /f "tokens=3" %%A in ('reg query "HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" /v HwSchMode ^<nul 2^>nul') do (
     if /i "%%A"=="0x2" set "HAGS_STAT=[OK] Enabled"
     if "%%A"=="2" set "HAGS_STAT=[OK] Enabled"
 )
 exit /b 0
 
-:toggle_var
-call set "CUR_VAL=%%%~1%%"
-if /i "%CUR_VAL%"=="%~2" (
-    set "%~1=%~3"
+:APPLY_PRESET_INI
+call :FIND_SETTINGS_INI
+if exist "%APP_DIR%presets\persia_rtx3050_6gb_mfg3x.ini" (
+    for %%I in ("!SETTINGS_INI!") do if not exist "%%~dpI" mkdir "%%~dpI" >nul 2>&1
+    if exist "!SETTINGS_INI!" copy /y "!SETTINGS_INI!" "!SETTINGS_INI!.bak" >nul 2>&1
+    copy /y "%APP_DIR%presets\persia_rtx3050_6gb_mfg3x.ini" "!SETTINGS_INI!" >nul 2>&1
+    echo   %GRN%[OK] Applied presets\persia_rtx3050_6gb_mfg3x.ini ^(backup: .bak^)%RST%
 ) else (
-    set "%~1=%~2"
+    call :RUN_PS APPLY_GPU "!SETTINGS_INI!" "NVIDIA|dlss|performance|3x"
 )
+timeout /t 1 >nul 2>&1
 exit /b 0
 
-:cycle_fg
-if /i "%FG_MODE%"=="off" (set "FG_MODE=2x" & exit /b 0)
-if /i "%FG_MODE%"=="2x" (set "FG_MODE=3x" & exit /b 0)
-if /i "%FG_MODE%"=="3x" (set "FG_MODE=4x" & exit /b 0)
-set "FG_MODE=off"
-exit /b 0
+:RUN_PS
+setlocal DisableDelayedExpansion
+set "PERSIA_SCRIPT=%~f0"
+set "PERSIA_ROOT=%APP_DIR%"
+set "PERSIA_ACTION=%~1"
+set "PERSIA_ARG1=%~2"
+set "PERSIA_ARG2=%~3"
+set "PERSIA_ARG3=%~4"
+if /i "%PERSIA_ACTION%"=="SHOW_INI" (
+    for /f "usebackq tokens=1,* delims==" %%A in (`powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "$c=[IO.File]::ReadAllText($env:PERSIA_SCRIPT);$i=$c.LastIndexOf('###PERSIA_PS_START');& ([scriptblock]::Create($c.Substring($i)))" ^<nul`) do (
+        set "%%A=%%B"
+    )
+    endlocal & (
+        set "INI_UPSCALER=%INI_UPSCALER%"
+        set "INI_UPSCALER_MODE=%INI_UPSCALER_MODE%"
+        set "INI_FRAME_GEN=%INI_FRAME_GEN%"
+        set "INI_FRAME_GEN_SRC=%INI_FRAME_GEN_SRC%"
+        set "INI_TEX_DETAIL=%INI_TEX_DETAIL%"
+        set "INI_DRAW_SCALE=%INI_DRAW_SCALE%"
+        set "INI_VRS=%INI_VRS%"
+        set "INI_SHARP=%INI_SHARP%"
+    )
+    exit /b 0
+)
+powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "$c=[IO.File]::ReadAllText($env:PERSIA_SCRIPT);$i=$c.LastIndexOf('###PERSIA_PS_START');if($i -lt 0){exit 1};& ([scriptblock]::Create($c.Substring($i)))" <nul
+set "PS_ERR=%ERRORLEVEL%"
+endlocal & exit /b %PS_ERR%
 
-:cycle_overlay
-if /i "%OVERLAY_MODE%"=="full" (set "OVERLAY_MODE=compact" & exit /b 0)
-if /i "%OVERLAY_MODE%"=="compact" (set "OVERLAY_MODE=off" & exit /b 0)
-set "OVERLAY_MODE=full"
-exit /b 0
-
-:eof
+:END
+cls
+echo %CYN%  Goodbye from PERSIA DZ - MADE BY VENOM%RST%
+endlocal
 exit /b 0
 
 ###PERSIA_PS_START
@@ -748,13 +789,9 @@ $arg3   = $env:PERSIA_ARG3
 function Read-IniLines([string]$path) {
     $list = [System.Collections.Generic.List[string]]::new()
     if (Test-Path -LiteralPath $path) {
-        foreach ($line in [IO.File]::ReadAllLines($path, [Text.UTF8Encoding]::new($false))) {
-            $list.Add($line)
-        }
+        foreach ($line in [IO.File]::ReadAllLines($path, [Text.UTF8Encoding]::new($false))) { $list.Add($line) }
     } else {
-        foreach ($line in @('; PERSIA DZ v1.0 settings.ini', '', '[picture]', '', '[untested]', '')) {
-            $list.Add($line)
-        }
+        foreach ($line in @('; PERSIA DZ v1.0 settings.ini', '', '[picture]', '', '[untested]', '')) { $list.Add($line) }
     }
     return ,$list
 }
@@ -765,11 +802,7 @@ function Set-IniValue([System.Collections.Generic.List[string]]$lines, [string]$
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i].Trim().ToLowerInvariant() -eq $secHeader.ToLowerInvariant()) { $secIdx = $i; break }
     }
-    if ($secIdx -lt 0) {
-        $lines.Add('')
-        $lines.Add($secHeader)
-        $secIdx = $lines.Count - 1
-    }
+    if ($secIdx -lt 0) { $lines.Add(''); $lines.Add($secHeader); $secIdx = $lines.Count - 1 }
     $secEnd = $lines.Count
     for ($i = $secIdx + 1; $i -lt $lines.Count; $i++) {
         $t = $lines[$i].Trim()
@@ -802,24 +835,19 @@ function Get-IniMap([string]$path) {
 function Save-IniWithBackup([string]$path, [System.Collections.Generic.List[string]]$lines) {
     $dir = Split-Path -Parent $path
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-    if (Test-Path -LiteralPath $path) {
-        Copy-Item -LiteralPath $path -Destination ($path + '.bak') -Force
-    }
+    if (Test-Path -LiteralPath $path) { Copy-Item -LiteralPath $path -Destination ($path + '.bak') -Force }
     [IO.File]::WriteAllLines($path, $lines, [Text.UTF8Encoding]::new($false))
 }
 
 if ($action -eq 'SHOW_INI') {
     $m = Get-IniMap $arg1
     $g = { param($k, $d) if ($m.ContainsKey($k)) { $m[$k] } else { $d } }
-    Write-Output ('INI_RESOLUTION=' + (& $g 'resolution' 'default'))
     Write-Output ('INI_UPSCALER=' + (& $g 'upscaler' 'default'))
     Write-Output ('INI_UPSCALER_MODE=' + (& $g 'upscaler_mode' 'default'))
     Write-Output ('INI_FRAME_GEN=' + (& $g 'frame_generation' 'default'))
     Write-Output ('INI_FRAME_GEN_SRC=' + (& $g 'frame_generator' 'default'))
     Write-Output ('INI_TEX_DETAIL=' + (& $g 'texture_detail' 'default'))
     Write-Output ('INI_DRAW_SCALE=' + (& $g 'draw_scale' 'default'))
-    Write-Output ('INI_CROWD=' + (& $g 'crowd_density' 'default'))
-    Write-Output ('INI_TRAFFIC=' + (& $g 'traffic_density' 'default'))
     Write-Output ('INI_VRS=' + (& $g 'vrs_enabled' 'default'))
     Write-Output ('INI_SHARP=' + (& $g 'upscaler_sharpening' 'default'))
     exit 0
@@ -838,7 +866,6 @@ if ($action -eq 'APPLY_GPU') {
     $parts = $arg2.Split('|')
     $vendor = $parts[0]; $upscaler = $parts[1]; $mode = $parts[2]; $fg = $parts[3]
     $lines = Read-IniLines $arg1
-    Set-IniValue $lines 'picture' 'resolution' '1920x1080'
     Set-IniValue $lines 'picture' 'display_mode' 'borderless'
     Set-IniValue $lines 'picture' 'upscaler' $upscaler
     Set-IniValue $lines 'picture' 'upscaler_mode' $mode
