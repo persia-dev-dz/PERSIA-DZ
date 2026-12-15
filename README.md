@@ -1,6 +1,18 @@
-# PERSIA (Fork of VODKA for Low-End PCs)
+# PERSIA DZ v1.0 (Fork of VODKA for Low-End PCs)
 
-**PERSIA** is an optimized fork of **[VODKA](https://github.com/skuza-oss/vodka)** (by **skuza**, licensed under **GPL-3.0**) focused on 6 GB VRAM GPUs (e.g. RTX 3050 6GB), 6C/12T CPUs (e.g. Ryzen 5 5600), and 16 GB RAM PCs. It builds on upstream VODKA's native Windows x64 Xbox Series compatibility layer while adding committed-heap residency tiers, LRU `Pool::Copies` caps (256/128 MiB), multi-heap VRAM reclamation, band 2/3 foreground/road/tree mip protection, tear-free flip presentation, DLSS Preset K defaults, and 6C/12T streaming scheduling — deployed as `persia.exe` with full `%LOCALAPPDATA%\larp\cache`, `%LOCALAPPDATA%\larp\data`, portable `cache`/`data`, and `LARP_*` environment compatibility.
+**PERSIA DZ** is an optimized fork of **[VODKA](https://github.com/skuza-oss/vodka)** (by **skuza**, licensed under **GPL-3.0**) focused on 6 GB VRAM GPUs (e.g. RTX 3050 6GB), 6C/12T CPUs (e.g. Ryzen 5 5600), and 16 GB RAM PCs. It builds on upstream VODKA's native Windows x64 Xbox Series compatibility layer while adding committed-heap residency tiers, LRU `Pool::Copies` caps (256/128 MiB), multi-heap VRAM reclamation, band 2/3 foreground/road/tree mip protection, tear-free flip presentation when FG is OFF (and clean hand-off to Streamline/MFG when FG is ON), DLSS Preset K defaults, and 6C/12T streaming scheduling — deployed as `persia.exe` with full `%LOCALAPPDATA%\larp\cache`, `%LOCALAPPDATA%\larp\data`, portable `cache`/`data`, and `LARP_*` environment compatibility.
+
+## PERSIA DZ v1.0 Community Quick Start
+
+1. Extract the release archive matching your CPU:
+   - **`PERSIA-DZ-v1.0-Universal-x64.zip`** — works on **all Intel & AMD x64 CPUs** (AVX2/x86-64-v3).
+   - **`PERSIA-DZ-v1.0-AMD-Zen3-Ryzen5000+.zip`** — compiled specifically with `-C target-cpu=znver3` for **AMD Ryzen 5000 / 7000 / 9000**.
+2. To enable **DLSS + 3x Multi Frame Generation (MFG x3 preset)**, follow **[`MFG_STREAMLINE_SETUP.md`](MFG_STREAMLINE_SETUP.md)** to place official NVIDIA DLSS (`dlss\`), NVIDIA Streamline (`streamline\`), and MFG Unlocker (`mfg\`) DLLs alongside `persia.exe` (no proprietary binaries are bundled), and enable **Windows HAGS** + **16–32 GB pagefile**.
+3. Run **`PERSIA-DZ.cmd`**:
+   - First run asks for your GTA folder (e.g. `C:\GTA`) and locates `game_scarlett_master.exe`.
+   - Use **`[4] Apply Preset`** to apply **`presets/persia_rtx3050_6gb_mfg3x.ini`** (flagship 6 GB + MFG x3 preset) or **`presets/persia_rtx3050_6gb_native.ini`** (Native / No FG), with automatic `settings.ini.bak` backup.
+   - Use **`[1] Launch Game — Xbox Series S Mode`** (recommended for 6 GB VRAM) or **`[2] Xbox Series X Mode`** (8 GB+ GPUs).
+   - Use **`[6]`** to toggle MFG (`off`/`2x`/`3x`/`4x`), MFG Unlocker, Hardware Profile, VRS, DLSS Preset, or F9 Overlay, and **`[7]`** to check HAGS & DLL health anytime.
 
 **[💬 Upstream VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)** · **[☕ Support Upstream skuza on Ko-fi](https://ko-fi.com/skuza)** · **[Upstream Source (`skuza-oss/vodka`)](https://github.com/skuza-oss/vodka)**
 

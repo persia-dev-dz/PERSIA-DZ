@@ -15456,16 +15456,20 @@ fn resolve_present_params(
     dxgi_tearing: bool,
     dlssg_vsync_blocked: bool,
 ) -> (u32, DXGI_PRESENT) {
-    if persia && persia_tearing && !fg && dxgi_tearing {
+    if fg {
+        if vsync_req {
+            return if dlssg_vsync_blocked {
+                (0, DXGI_PRESENT(0))
+            } else {
+                (1, DXGI_PRESENT(0))
+            };
+        }
+        return (0, if dxgi_tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) });
+    }
+    if persia && persia_tearing && dxgi_tearing {
         return (0, DXGI_PRESENT_ALLOW_TEARING);
     }
-    if persia && !persia_tearing && !fg {
-        return (1, DXGI_PRESENT(0));
-    }
-    if vsync_req || (persia && !persia_tearing) {
-        if fg && dlssg_vsync_blocked {
-            return (0, DXGI_PRESENT(0));
-        }
+    if (persia && !persia_tearing) || vsync_req {
         return (1, DXGI_PRESENT(0));
     }
     (0, if dxgi_tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) })
@@ -15473,7 +15477,7 @@ fn resolve_present_params(
 
 /// Resolved `(sync_interval, flags)` for `IDXGISwapChain::Present`.
 /// Under `PERSIA_6GB_16GB`, uses tear-free flip-model `Present(1, 0)` by default (`LARP_PERSIA_TEARING=0`)
-/// whenever Frame Generation is inactive.
+/// when Frame Generation is inactive, and hands pacing cleanly to Streamline/MFG when FG is active.
 pub(crate) fn present_params() -> (u32, DXGI_PRESENT) {
     let fg = fg_active();
     let persia = crate::profile::is_persia();
@@ -15481,7 +15485,7 @@ pub(crate) fn present_params() -> (u32, DXGI_PRESENT) {
         && crate::streamline::active()
         && crate::dlssfg::dlss_wanted()
         && crate::streamline::dlssg_vsync_supported() == Some(false);
-    if dlssg_vsync_blocked && (vsync_requested() || (persia && !persia_tearing_enabled())) {
+    if dlssg_vsync_blocked && vsync_requested() {
         static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !SAID.swap(true, Ordering::Relaxed) {
             tracing::warn!(
@@ -19432,6 +19436,25 @@ mod borderless_tests {
             let after = GetThreadDpiAwarenessContext();
             assert_ne!(AreDpiAwarenessContextsEqual(before, after), 0);
         }
+    }
+
+    #[test]
+    fn persia_present_params_hands_off_cleanly_when_fg_active() {
+        use super::{DXGI_PRESENT, DXGI_PRESENT_ALLOW_TEARING, resolve_present_params};
+        // Native (FG OFF) on PERSIA stays tear-free Present(1, 0).
+        assert_eq!(resolve_present_params(false, true, false, false, true, false), (1, DXGI_PRESENT(0)));
+        assert_eq!(
+            resolve_present_params(false, true, true, false, true, false),
+            (0, DXGI_PRESENT_ALLOW_TEARING)
+        );
+        // Active FG / MFG x3 hands pacing to Streamline/MFG without forcing Present(1, 0).
+        assert_eq!(
+            resolve_present_params(false, true, false, true, true, false),
+            (0, DXGI_PRESENT_ALLOW_TEARING)
+        );
+        assert_eq!(resolve_present_params(false, true, false, true, false, false), (0, DXGI_PRESENT(0)));
+        assert_eq!(resolve_present_params(true, true, false, true, true, false), (1, DXGI_PRESENT(0)));
+        assert_eq!(resolve_present_params(true, true, false, true, true, true), (0, DXGI_PRESENT(0)));
     }
 }
 
