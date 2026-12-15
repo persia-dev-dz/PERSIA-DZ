@@ -20,7 +20,18 @@
 
 ---
 
-## 2. Download Required Open/Official Runtimes
+## 2. Option A — Automatic Download via `PERSIA-DZ.cmd` (Recommended)
+
+Run **`PERSIA-DZ.cmd`**:
+1. The **First-Run GPU Wizard** (`NVIDIA` / `AMD` / `INTEL`) automatically asks if missing runtimes for your GPU should be downloaded and verified.
+2. Or press **`[7] Runtime Auto-Downloader & Health Check`** anytime to download and SHA-256 verify official runtimes directly into `dlss\`, `streamline\`, `mfg\`, `fsr\`, `D3D12\`, and `SDL3.dll`:
+   - **`[1] NVIDIA Pack`:** DLSS `310.9.16` + Streamline `2.14.16` + MFG-Unlocker `v1.7.3` + Direct3D 12 Agility SDK `1.620.2` + SDL3 `3.4.20`
+   - **`[2] AMD / Intel Pack`:** FidelityFX SDK `2.4.0` (`fsr\`) + Direct3D 12 Agility SDK + SDL3
+   - **`[3] MFG-Unlocker v1.7.3 Only`:** Downloads and verifies `mfg\MFGUnlocker.dll` alone
+
+---
+
+## 3. Option B — Manual Download (Fallback)
 
 Create the subfolders alongside `persia.exe` (or run **`PERSIA-DZ.cmd` → `[7]`** to create empty folders automatically):
 
@@ -55,7 +66,7 @@ Create the subfolders alongside `persia.exe` (or run **`PERSIA-DZ.cmd` → `[7]`
 
 ---
 
-## 3. Exact Folder Layout Next to `persia.exe`
+## 4. Exact Folder Layout Next to `persia.exe`
 
 ```text
 PERSIA-DZ/
@@ -75,16 +86,16 @@ PERSIA-DZ/
 
 ---
 
-## 4. Quick Launch & Flagship MFG x3 Preset
+## 5. Quick Launch, Flagship MFG x3 Preset & Direct CMD Editor
 
 1. Run **`PERSIA-DZ.cmd`**.
-2. Paste or drag-and-drop your GTA root folder (e.g. `C:\GTA`) when prompted (saved to `persia_config.cmd`).
-3. *(Optional)* Choose **`[4] Apply Preset`** → **Flagship RTX 3050 6GB (MFG x3)** (backs up your old `settings.ini` to `settings.ini.bak` first; never touches saves).
+2. Complete the **GPU Wizard** (`NVIDIA` / `AMD` / `INTEL`), confirm `[Y/N]` before writing recommended settings (always backs up existing `settings.ini` to `settings.ini.bak`), and drag-and-drop your GTA folder (e.g. `C:\GTA`).
+3. *(Optional)* Customize any setting directly inside **`[5] Direct CMD Settings Editor`** (Resolution, Upscaler, Upscaler Mode, Frame Gen `off`/`2x`/`3x`/`4x`, Textures, Draw Scale, Crowd/Traffic, VRS, Sharpening) or Notepad.
 4. Choose **`[1] Launch Game — Xbox Series S Mode`** (recommended for 6 GB VRAM) or **`[2] Xbox Series X Mode`** (8 GB+ GPUs).
 
 ---
 
-## 5. Troubleshooting MFG x3
+## 6. Troubleshooting MFG x3
 
 | Symptom | Fix |
 |---|---|

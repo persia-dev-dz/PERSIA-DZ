@@ -7,12 +7,11 @@
 1. Extract the release archive matching your CPU:
    - **`PERSIA-DZ-v1.0-Universal-x64.zip`** — works on **all Intel & AMD x64 CPUs** (AVX2/x86-64-v3).
    - **`PERSIA-DZ-v1.0-AMD-Zen3-Ryzen5000+.zip`** — compiled specifically with `-C target-cpu=znver3` for **AMD Ryzen 5000 / 7000 / 9000**.
-2. To enable **DLSS + 3x Multi Frame Generation (MFG x3 preset)**, follow **[`MFG_STREAMLINE_SETUP.md`](MFG_STREAMLINE_SETUP.md)** to place official NVIDIA DLSS (`dlss\`), NVIDIA Streamline (`streamline\`), and MFG Unlocker (`mfg\`) DLLs alongside `persia.exe` (no proprietary binaries are bundled), and enable **Windows HAGS** + **16–32 GB pagefile**.
-3. Run **`PERSIA-DZ.cmd`**:
-   - First run asks for your GTA folder (e.g. `C:\GTA`) and locates `game_scarlett_master.exe`.
-   - Use **`[4] Apply Preset`** to apply **`presets/persia_rtx3050_6gb_mfg3x.ini`** (flagship 6 GB + MFG x3 preset) or **`presets/persia_rtx3050_6gb_native.ini`** (Native / No FG), with automatic `settings.ini.bak` backup.
-   - Use **`[1] Launch Game — Xbox Series S Mode`** (recommended for 6 GB VRAM) or **`[2] Xbox Series X Mode`** (8 GB+ GPUs).
-   - Use **`[6]`** to toggle MFG (`off`/`2x`/`3x`/`4x`), MFG Unlocker, Hardware Profile, VRS, DLSS Preset, or F9 Overlay, and **`[7]`** to check HAGS & DLL health anytime.
+2. Run **`PERSIA-DZ.cmd`**:
+   - **First-Run GPU Wizard (`NVIDIA` / `AMD` / `INTEL`):** Auto-configures recommended profile defaults and prompts `[Y/N]` before touching `settings.ini` (always backs up `settings.ini.bak`).
+   - **Built-In Runtime Auto-Downloader (`[7]`):** Downloads & SHA-256 verifies official **NVIDIA DLSS (`dlss\`), Streamline `2.14.16` (`streamline\`), MFG-Unlocker `v1.7.3` (`mfg\`), FidelityFX (`fsr\`), D3D12 Agility SDK, and SDL3** directly on your PC — no proprietary DLLs are bundled in the zip. *(See [`MFG_STREAMLINE_SETUP.md`](MFG_STREAMLINE_SETUP.md) for HAGS ON + 16–32 GB Pagefile instructions.)*
+   - **Direct CMD Settings Editor (`[5]`):** Edit resolution, upscaler, Frame Gen (`off`/`2x`/`3x`/`4x`), texture detail, draw scale, crowd/traffic density, VRS, and sharpening right in CMD or open Notepad anytime.
+   - **Launch:** Choose **`[1] Xbox Series S Mode`** (recommended for 6 GB VRAM) or **`[2] Xbox Series X Mode`** (8 GB+ GPUs).
 
 **[💬 Upstream VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)** · **[☕ Support Upstream skuza on Ko-fi](https://ko-fi.com/skuza)** · **[Upstream Source (`skuza-oss/vodka`)](https://github.com/skuza-oss/vodka)**
 
