@@ -13,7 +13,7 @@
    - **Direct CMD Settings Editor (`[5]`):** Edit resolution, upscaler, Frame Gen (`off`/`2x`/`3x`/`4x`), texture detail, draw scale, crowd/traffic density, VRS, and sharpening right in CMD or open Notepad anytime.
    - **Launch:** Choose **`[1] Xbox Series S Mode`** (recommended for 6 GB VRAM) or **`[2] Xbox Series X Mode`** (8 GB+ GPUs).
 
-**[💬 PERSIA DZ on Fluxer](https://fluxer.gg/sIda9ejI)** · **[☕ Support PERSIA DZ on Ko-fi](https://ko-fi.com/PERSIADEV)** · **[💬 Upstream VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)** · **[☕ Support Upstream skuza on Ko-fi](https://ko-fi.com/skuza)** · **[Upstream Source (`skuza-oss/vodka`)](https://github.com/skuza-oss/vodka)**
+**[💬 PERSIA DZ on Fluxer](https://fluxer.gg/sIda9ejI)** · **[☕ Support PERSIA DZ on Ko-fi](https://ko-fi.com/PERSIADEV)** · **[Upstream Source (`skuza-oss/vodka`)](https://github.com/skuza-oss/vodka)**
 
 ---
 
@@ -23,9 +23,8 @@ VODKA (by **skuza**) is a high-performance standalone Windows x64 fork of `larp`
 
 ## Community & support
 
-- Chat, help and news: [VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)
-- Support development: [Ko-fi](https://ko-fi.com/skuza)
-- Mirror (code and releases, used by the launcher when GitHub is down): [git.gtahub.st/skuza/vodka](https://git.gtahub.st/skuza/vodka)
+- Chat, help and news: [PERSIA DZ on Fluxer](https://fluxer.gg/sIda9ejI)
+- Support development: [PERSIA DZ on Ko-fi](https://ko-fi.com/PERSIADEV)
 
 ## Requirements
 
