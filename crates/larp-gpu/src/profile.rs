@@ -289,6 +289,26 @@ pub fn is_persia() -> bool {
     current().is_some_and(|p| p.active == ProfileId::Persia6Gb16Gb)
 }
 
+/// Returns a human-readable startup summary of active `PERSIA` limits.
+pub fn startup_summary() -> Option<String> {
+    let snap = current()?;
+    if snap.active == ProfileId::Persia6Gb16Gb {
+        let vram_mb = snap.capabilities.dedicated_vram_bytes >> 20;
+        let budget_mb = snap.capabilities.dxgi_local_budget_bytes >> 20;
+        let target_mb = budget_mb.saturating_sub(450);
+        let ram_mb = snap.capabilities.total_physical_ram_bytes >> 20;
+        let copy_cap_mb = if crate::cardmem::persia_pressured() { 128 } else { 256 };
+        Some(format!(
+            "PERSIA 6GB/16GB profile active | VRAM {vram_mb} MiB (budget {budget_mb} MiB, target {target_mb} MiB / 450 MiB headroom) | RAM {ram_mb} MiB | copy_cap={copy_cap_mb} MiB | heaps=32 MiB+reclaim | VRS=OFF | DLSS=PresetK | residency=High/Low | pso_wait=8 ms"
+        ))
+    } else {
+        Some(format!(
+            "PERSIA profile {} | VRS=OFF | DLSS=PresetK | residency=default",
+            snap.active.as_str()
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

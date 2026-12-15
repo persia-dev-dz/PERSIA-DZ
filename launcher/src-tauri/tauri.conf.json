@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "VODKA",
+  "productName": "PERSIA (Fork of VODKA for Low-End PCs)",
   "version": "0.7.5",
   "identifier": "app.skuza.vodka",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [{
       "label": "main",
       "create": false,
-      "title": "VODKA",
+      "title": "PERSIA (Fork of VODKA for Low-End PCs)",
       "decorations": false,
       "width": 1040,
       "height": 700,

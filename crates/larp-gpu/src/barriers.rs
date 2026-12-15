@@ -1790,7 +1790,13 @@ fn persia_barrier_opt_enabled() -> bool {
     parse_persia_barrier_opt(raw.as_deref(), crate::profile::is_persia())
 }
 
-fn fold_texture_barriers(textures: &[Texture]) -> Vec<Texture> {
+fn persia_barrier_fold_enabled() -> bool {
+    static RAW: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let raw = RAW.get_or_init(|| std::env::var("LARP_PERSIA_BARRIER_OPT").ok());
+    matches!(raw.as_deref().map(str::trim), Some("fold" | "FOLD" | "2"))
+}
+
+fn fold_texture_barriers(textures: &[Texture], allow_fold: bool) -> Vec<Texture> {
     let mut out: Vec<Texture> = Vec::with_capacity(textures.len());
     for &next in textures {
         // Only drop pure zero-sync / zero-access self-transitions; never drop
@@ -1802,7 +1808,8 @@ fn fold_texture_barriers(textures: &[Texture]) -> Vec<Texture> {
         if is_pure_noop {
             continue;
         }
-        if let Some(prev) = out.last_mut()
+        if allow_fold
+            && let Some(prev) = out.last_mut()
             && prev.resource == next.resource
             && prev.sub == next.sub
             && prev.flags == 0
@@ -1825,8 +1832,8 @@ fn fold_texture_barriers(textures: &[Texture]) -> Vec<Texture> {
 /// per-entry layouts and write intent have already been published by Read.
 fn record(list7: &ID3D12GraphicsCommandList7, globals: &[Global], textures: &[Texture]) {
     let folded_opt;
-    let textures = if textures.len() > 1 && persia_barrier_opt_enabled() {
-        folded_opt = fold_texture_barriers(textures);
+    let textures = if textures.len() > 1 && (persia_barrier_opt_enabled() || persia_barrier_fold_enabled()) {
+        folded_opt = fold_texture_barriers(textures, persia_barrier_fold_enabled());
         if globals.is_empty() && folded_opt.is_empty() {
             return;
         }
@@ -3517,7 +3524,15 @@ mod copy_source_layout_tests {
             sub: WHOLE,
             flags: 0,
         };
-        let folded = fold_texture_barriers(&[pure_noop, a_to_b, b_to_c, self_uav]);
+        // Default hazard-free mode strips pure no-ops only while keeping A->B->C transitions separate.
+        let safe = fold_texture_barriers(&[pure_noop, a_to_b, b_to_c, self_uav], false);
+        assert_eq!(safe.len(), 3);
+        assert_eq!(safe[0].layout, [LAYOUT_COMMON, LAYOUT_COPY_DEST]);
+        assert_eq!(safe[1].layout, [LAYOUT_COPY_DEST, LAYOUT_SHADER_RESOURCE]);
+        assert_eq!(safe[2].layout, [LAYOUT_UNORDERED_ACCESS, LAYOUT_UNORDERED_ACCESS]);
+
+        // Explicit opt-in folding additionally collapses adjacent safe transitions.
+        let folded = fold_texture_barriers(&[pure_noop, a_to_b, b_to_c, self_uav], true);
         assert_eq!(folded.len(), 2);
         assert_eq!(folded[0].layout, [LAYOUT_COMMON, LAYOUT_SHADER_RESOURCE]);
         assert_eq!(folded[1].layout, [LAYOUT_UNORDERED_ACCESS, LAYOUT_UNORDERED_ACCESS]);

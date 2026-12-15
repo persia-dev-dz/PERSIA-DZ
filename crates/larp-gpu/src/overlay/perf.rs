@@ -745,7 +745,13 @@ mod sampler {
                 head.push(span(0, "-", Tone::Dim));
                 head.push(span(3, "fps", Tone::Dim));
             }
-            let mut rows = vec![Row { band: Band::Head, spans: head }];
+            let mut rows = vec![
+                Row {
+                    band: Band::Plain,
+                    spans: vec![span(0, "PERSIA (Low-End Fork)", Tone::Heading)],
+                },
+                Row { band: Band::Head, spans: head },
+            ];
             if let Some([rw, rh, ow, oh]) = crate::dlss::dispatch_sizes() {
                 rows.push(line("Render", format!("{rw}x{rh} > {ow}x{oh}"), Tone::Value));
             }
@@ -905,7 +911,10 @@ mod sampler {
             s.minute.extend([5.0; 120]);
             s.times.extend([5.0; GRAPH]);
             let panel = s.panel();
-            let head = &panel.rows[0].spans;
+            assert_eq!(panel.rows[0].spans[0].text, "PERSIA (Low-End Fork)");
+            assert!(panel.rows[0].spans[0].text.len() <= COLUMNS as usize);
+            let head_row = panel.rows.iter().find(|r| r.band == Band::Head).unwrap();
+            let head = &head_row.spans;
             assert_eq!(head[0].text, "160");
             assert_eq!(head.last().unwrap().text, "6.2 ms");
 
@@ -913,7 +922,8 @@ mod sampler {
             s.minute = VecDeque::from([20.0, 30.0]);
             s.times.clone_from(&s.minute);
             let panel = s.panel();
-            assert_eq!(panel.rows[0].spans[0].text, "40");
+            let head_row = panel.rows.iter().find(|r| r.band == Band::Head).unwrap();
+            assert_eq!(head_row.spans[0].text, "40");
         }
 
         #[test]

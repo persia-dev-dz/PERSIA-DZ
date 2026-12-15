@@ -495,12 +495,8 @@ pub(crate) fn line(frames: f64) {
 }
 
 #[cfg(test)]
-fn parse_persia_async_overlap(raw: Option<&str>, persia_active: bool) -> bool {
-    match raw.map(str::trim) {
-        Some("0" | "off" | "false" | "OFF" | "FALSE") => false,
-        Some("1" | "on" | "true" | "ON" | "TRUE") => true,
-        _ => persia_active,
-    }
+fn parse_persia_async_overlap(raw: Option<&str>, _persia_active: bool) -> bool {
+    matches!(raw.map(str::trim), Some("1" | "on" | "true" | "ON" | "TRUE"))
 }
 
 #[cfg(test)]
@@ -510,7 +506,8 @@ mod tests {
     #[test]
     fn persia_async_overlap_defaults_and_override() {
         assert!(!parse_persia_async_overlap(None, false));
-        assert!(parse_persia_async_overlap(None, true));
+        assert!(!parse_persia_async_overlap(None, true));
+        assert!(parse_persia_async_overlap(Some("1"), true));
         assert!(!parse_persia_async_overlap(Some("0"), true));
     }
 }

@@ -78,9 +78,9 @@ static BUILD_ID: &str = concat!("VODKA-BUILD-ID:", env!("VODKA_BUILD_ID"), ";");
 
 #[derive(Parser)]
 #[command(
-    name = "vodka",
+    name = "persia",
     version,
-    about = "VODKA — Run an Xbox Series title natively on Windows"
+    about = "PERSIA — Fork of VODKA for Low-End PCs (based on skuza-oss/vodka, GPL-3.0)"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -338,6 +338,7 @@ fn main() -> Result<()> {
             card_budget,
             title_args,
         } => {
+            println!("PERSIA — Fork of VODKA for Low-End PCs (upstream: skuza-oss/vodka, GPL-3.0)");
             // Mods load before the title is mapped and started, as LarpCity's do.
             if execute {
                 mods::start_ultrawide(exe.parent());

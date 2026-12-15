@@ -1,6 +1,10 @@
-# VODKA
+# PERSIA (Fork of VODKA for Low-End PCs)
 
-**[💬 Join VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)** · **[☕ Support on Ko-fi](https://ko-fi.com/skuza)**
+**PERSIA** is an optimized fork of **[VODKA](https://github.com/skuza-oss/vodka)** (by **skuza**, licensed under **GPL-3.0**) focused on 6 GB VRAM GPUs (e.g. RTX 3050 6GB), 6C/12T CPUs (e.g. Ryzen 5 5600), and 16 GB RAM PCs. It builds on upstream VODKA's native Windows x64 Xbox Series compatibility layer while adding committed-heap residency tiers, LRU `Pool::Copies` caps (256/128 MiB), multi-heap VRAM reclamation, band 2/3 foreground/road/tree mip protection, tear-free flip presentation, DLSS Preset K defaults, and 6C/12T streaming scheduling — deployed as `persia.exe` with full `%LOCALAPPDATA%\larp\cache`, `%LOCALAPPDATA%\larp\data`, portable `cache`/`data`, and `LARP_*` environment compatibility.
+
+**[💬 Upstream VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)** · **[☕ Support Upstream skuza on Ko-fi](https://ko-fi.com/skuza)** · **[Upstream Source (`skuza-oss/vodka`)](https://github.com/skuza-oss/vodka)**
+
+---
 
 VODKA (by **skuza**) is a high-performance standalone Windows x64 fork of `larp`, an Xbox Series compatibility layer. It runs the title from a copy you supply and focuses on pushing rendered frame rates, VRAM stability, and effortless PC setup.
 
