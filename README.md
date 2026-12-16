@@ -24,6 +24,25 @@
 
 ---
 
+## VODKA v0.7.5 vs PERSIA DZ v1.0
+
+| Feature / Subsystem | VODKA v0.7.5 (Upstream) | PERSIA DZ v1.0 (`persia.exe`) |
+|---|---|---|
+| **Target Hardware** | Mid / High-End (8 GB+ VRAM) | **6 GB VRAM** (RTX 3050 6GB) + **6C/12T CPU** + **16 GB RAM** |
+| **VRAM Margin & Shared Spill** | Default `160 MiB` margin | **`450 MiB` margin** + shared-RAM spill guard (`> 192 MiB`) before PCIe thrashing |
+| **`Pool::Copies` Cap & Eviction** | Larger / unconstrained copies pool | **Hard cap `256 MiB`** (`128 MiB` under pressure) + `16 MiB` slack + LRU eviction (`let_go_idle_with_lru`) |
+| **Buffer Heaps, Mips & Detile** | Standard allocation sizes | **`32 MiB` buffer heaps**, `trim_persia_free_heaps`, **`96 MiB` kept mips**, **`32 MiB` max** detile scratch |
+| **Residency Priority** | Standard | **Committed-heap residency tiers** (`LARP_PERSIA_RESIDENCY`: HIGH for RT/DS/Work, LOW for Upload/Staging) |
+| **Foreground Textures (Roads/Cars)** | Can drop mip detail under pressure | **Band 2 & 3 locked at `0` mip drop** — sharp foreground roads, vehicles, and trees |
+| **VRS & DLSS Preset** | Standard defaults | **VRS `1x2` OFF** (zero pixelation) + **DLSS Preset K** ON by default |
+| **6C/12T Streaming (Ryzen 5 5600)** | 2 DirectStorage primaries | **3 primaries** + faster urgent wakeup (reduced high-speed pop-in), PSO workers `BELOW_NORMAL` |
+| **VSync / Tear-Free & MFG x3** | Standard present | **`Present(1, 0)` tear-free** when FG is OFF + clean hand-off to **Streamline / MFG-Unlocker** when FG/MFG is active |
+| **Experimental Mutators** | Opt-in / mixed | **`0` by default** (`DISCARD_RT`, `HALF_RATE`, `RT_THROTTLE`, `FP16_OPT`, `DRS`) for crash-safe stability |
+| **Launcher & Presets** | `vodka-launcher.exe` | **`PERSIA-DZ.cmd`** (GPU Wizard, SHA-256 Auto-Downloader, Direct INI Editor, RTX 3050 6GB Presets) |
+| **Saves & Cache Compatibility** | `%LOCALAPPDATA%\larp\...` | **100% compatible** (`%LOCALAPPDATA%\larp\data`, `cache`, `bindings.ini`, `LARP_*`) |
+
+---
+
 ## Quick Start (`PERSIA-DZ-v1.0-x64.rar`)
 
 1. Download **`PERSIA-DZ-v1.0-x64.rar`** from **[Releases](https://github.com/persia-dev-dz/PERSIA-DZ/releases/tag/v1.0)** and extract it to a writable folder outside your game directory.
