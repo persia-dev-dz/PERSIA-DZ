@@ -33,9 +33,9 @@ set "MFG_UNLOCKER=ON"
 set "RES_W=1920"
 set "RES_H=1080"
 set "RES_NAME=1080p Full HD"
-set "UPSCALER=dlss"
-set "UPSCALER_MODE=performance"
-set "FG_MODE=3x"
+set "UPSCALER=auto"
+set "UPSCALER_MODE=auto"
+set "FG_MODE=ini"
 set "HW_PROFILE=auto"
 set "DLSS_PRESET=K"
 set "VRS_MODE=0"
@@ -62,7 +62,7 @@ cls
 call :PROBE_STATUS
 call :BANNER "%CYN%" "%GLD%"
 echo   %GRY%+------------------------------------------------------------------------------+%RST%
-echo   %GRY%^|%RST%  %WHT%GPU:%RST% %CYN%!GPU_VENDOR!%RST% %GRY%(!GPU_TIER!)%RST%  %GRY%^|%RST%  %WHT%RUNTIME:%RST% %GRN%!UPSCALER! / FG !FG_MODE!%RST%  %GRY%^|%RST%  %WHT%UNLOCKER:%RST% %GLD%!MFG_UNLOCKER!%RST%
+echo   %GRY%^|%RST%  %WHT%GPU:%RST% %CYN%!GPU_VENDOR!%RST%  %GRY%^|%RST%  %WHT%FG:%RST% %GRN%!FG_MODE!%RST%  %GRY%^|%RST%  %WHT%UNLOCKER:%RST% %GLD%!MFG_UNLOCKER!%RST%  %GRY%^|%RST%  %WHT%PROFILE:%RST% %CYN%!HW_PROFILE!%RST%
 echo   %GRY%^|%RST%  %WHT%RES:%RST% %MAG%!RES_W!x!RES_H! (!RES_NAME!)%RST%  %GRY%^|%RST%  %WHT%PROFILE:%RST% %CYN%!HW_PROFILE!%RST%  %GRY%^|%RST%  %WHT%VRS:%RST% %WHT%!VRS_LABEL!%RST%
 echo   %GRY%^|%RST%  %WHT%DLL:%RST% SDL3 !SDL3_STAT! ^| DLSS !DLSS_STAT! ^| SL !SL_STAT! ^| MFG !MFG_STAT! ^| FSR !FSR_STAT!
 echo   %GRY%^|%RST%  %WHT%GTA:%RST% %WHT%!GTA_DIR!%RST%
@@ -102,7 +102,7 @@ echo   %MAG%+-------------------------------------------------------------------
 echo   %MAG%^|%RST%  %GLD%[ 1 ]%RST%  %BOLD%%WHT%DOSSIER GTA%RST%         : %CYN%!GTA_DIR!%RST%
 echo   %MAG%^|%RST%  %GLD%[ 2 ]%RST%  %BOLD%%WHT%MFG UNLOCKER%RST%        : %GRN%!MFG_UNLOCKER!%RST%   %GRY%(Toggle ON / OFF)%RST%
 echo   %MAG%^|%RST%  %GLD%[ 3 ]%RST%  %BOLD%%WHT%RESOLUTION (4K)%RST%     : %GLD%!RES_W!x!RES_H!  (!RES_NAME!)%RST%
-echo   %MAG%^|%RST%  %GLD%[ 4 ]%RST%  %BOLD%%WHT%CHANGE GPU%RST%          : %CYN%!GPU_VENDOR! (!GPU_TIER!)%RST%   %GRY%(NVIDIA / AMD / INTEL)%RST%
+echo   %MAG%^|%RST%  %GLD%[ 4 ]%RST%  %BOLD%%WHT%CHANGE GPU%RST%          : %CYN%!GPU_VENDOR!%RST%   %GRY%(NVIDIA / AMD / INTEL)%RST%
 echo   %MAG%^|%RST%  %GLD%[ 5 ]%RST%  %BOLD%%WHT%RUNTIME OPTIONS%RST%     : %GRN%FG=!FG_MODE! ^| Prof=!HW_PROFILE! ^| VRS=!VRS_LABEL! ^| F9=!OVERLAY_MODE!%RST%
 echo   %MAG%^|%RST%  %GLD%[ 6 ]%RST%  %BOLD%%WHT%SETTINGS.INI EDITOR%RST% : %WHT%Edit graphics keys or open Notepad%RST%
 echo   %MAG%^|%RST%  %GLD%[ 7 ]%RST%  %BOLD%%WHT%RUNTIMES ^& HAGS%RST%     : %WHT%Auto-Download DLSS/SL/MFG/FSR/SDL3 ^& Check%RST%
@@ -184,9 +184,9 @@ echo                     %BG_GRN%  STEP 1: SELECT YOUR GPU  %RST%
 echo.
 echo   %WHT%Choose your Graphics Card to auto-configure the best Runtime:%RST%
 echo.
-echo       %GRN%[ 1 ]%RST%  %BOLD%%GRN%NVIDIA%RST%   %WHT%(RTX 20 / 30 / 40 / 50)%RST%  %GRY%-^> DLSS K + Streamline + MFG x3 + Unlocker%RST%
-echo       %RED%[ 2 ]%RST%  %BOLD%%RED%AMD%RST%      %WHT%(Radeon RX)%RST%              %GRY%-^> FSR + Async Compute%RST%
-echo       %BLU%[ 3 ]%RST%  %BOLD%%BLU%INTEL%RST%    %WHT%(Arc / Integrated)%RST%       %GRY%-^> FSR + Low-VRAM Safe Mode%RST%
+echo       %GRN%[ 1 ]%RST%  %BOLD%%GRN%NVIDIA%RST%   %WHT%(GeForce RTX / GTX)%RST%
+echo       %RED%[ 2 ]%RST%  %BOLD%%RED%AMD%RST%      %WHT%(Radeon RX)%RST%
+echo       %BLU%[ 3 ]%RST%  %BOLD%%BLU%INTEL%RST%    %WHT%(Arc / Integrated)%RST%
 echo.
 set "GCH="
 set /p "GCH=  %GRN%GPU >%RST% Choose [1-3]: "
@@ -198,23 +198,11 @@ goto GPU_WIZARD
 
 :GPU_NVIDIA
 set "GPU_VENDOR=NVIDIA"
-echo.
-echo   %WHT%Select NVIDIA VRAM Tier:%RST%
-echo       %CYN%[ 1 ]%RST%  6-8 GB Low-End  %GRY%(RTX 3050 6GB, 2060, 3060, 4050 - Series S / PERSIA)%RST%
-echo       %GLD%[ 2 ]%RST%  10 GB+ High-End %GRY%(RTX 3080, 4070, 4080, 5070+ - Series X / Auto)%RST%
-set "VCH="
-set /p "VCH=  %GRN%VRAM >%RST% Choose [1-2]: "
-if "!VCH!"=="2" (
-    set "GPU_TIER=high"
-    set "HW_PROFILE=auto"
-    set "UPSCALER_MODE=quality"
-) else (
-    set "GPU_TIER=low"
-    set "HW_PROFILE=persia"
-    set "UPSCALER_MODE=performance"
-)
-set "UPSCALER=dlss"
-set "FG_MODE=3x"
+set "GPU_TIER=auto"
+set "HW_PROFILE=auto"
+set "UPSCALER=auto"
+set "UPSCALER_MODE=auto"
+set "FG_MODE=ini"
 set "MFG_UNLOCKER=ON"
 set "DLSS_PRESET=K"
 set "VRS_MODE=0"
@@ -223,23 +211,11 @@ goto GPU_SAVE_AND_CHECK
 
 :GPU_AMD
 set "GPU_VENDOR=AMD"
-echo.
-echo   %WHT%Select AMD Radeon VRAM Tier:%RST%
-echo       %CYN%[ 1 ]%RST%  6-8 GB Low-End  %GRY%(RX 6600, 7600 - Series S / PERSIA)%RST%
-echo       %GLD%[ 2 ]%RST%  10 GB+ High-End %GRY%(RX 6700 XT, 7800 XT+ - Series X / Auto)%RST%
-set "VCH="
-set /p "VCH=  %RED%VRAM >%RST% Choose [1-2]: "
-if "!VCH!"=="2" (
-    set "GPU_TIER=high"
-    set "HW_PROFILE=auto"
-    set "UPSCALER_MODE=quality"
-) else (
-    set "GPU_TIER=low"
-    set "HW_PROFILE=persia"
-    set "UPSCALER_MODE=performance"
-)
-set "UPSCALER=fsr"
-set "FG_MODE=off"
+set "GPU_TIER=auto"
+set "HW_PROFILE=auto"
+set "UPSCALER=auto"
+set "UPSCALER_MODE=auto"
+set "FG_MODE=ini"
 set "MFG_UNLOCKER=OFF"
 set "DLSS_PRESET=default"
 set "VRS_MODE=0"
@@ -248,28 +224,20 @@ goto GPU_SAVE_AND_CHECK
 
 :GPU_INTEL
 set "GPU_VENDOR=INTEL"
-set "GPU_TIER=low"
-set "UPSCALER=fsr"
-set "UPSCALER_MODE=performance"
-set "FG_MODE=off"
+set "GPU_TIER=auto"
+set "HW_PROFILE=auto"
+set "UPSCALER=auto"
+set "UPSCALER_MODE=auto"
+set "FG_MODE=ini"
 set "MFG_UNLOCKER=OFF"
-set "HW_PROFILE=persia"
 set "DLSS_PRESET=default"
 set "VRS_MODE=0"
 set "ASYNC_COMPUTE=1"
 
 :GPU_SAVE_AND_CHECK
-
 call :SAVE_CONFIG
-call :FIND_SETTINGS_INI
 echo.
-echo   %GRN%[OK] Runtime saved for !GPU_VENDOR! (!GPU_TIER!): !UPSCALER! (!UPSCALER_MODE!) / FG !FG_MODE! / Unlocker !MFG_UNLOCKER!%RST%
-echo.
-set "ASK_INI="
-set /p "ASK_INI=  Write recommended settings to settings.ini (creates .bak first)? [Y/N]: "
-if /i "!ASK_INI!"=="Y" (
-    call :RUN_PS APPLY_GPU "!SETTINGS_INI!" "!GPU_VENDOR!|!UPSCALER!|!UPSCALER_MODE!|!FG_MODE!"
-)
+echo   %GRN%[OK] GPU set to !GPU_VENDOR! (Profile: auto, FG: from settings.ini / F10).%RST%
 
 call :PROBE_STATUS
 set "NEED_DL=0"
@@ -351,7 +319,7 @@ call :BANNER "%MAG%" "%CYN%"
 echo                        %BG_MAG%  RUNTIME OPTIONS  %RST%
 echo.
 echo   %MAG%+------------------------------------------------------------------------------+%RST%
-echo   %MAG%^|%RST%  %GLD%[ 1 ]%RST%  %WHT%Frame Generation / MFG%RST% : %GRN%!FG_MODE!%RST%   %GRY%(off -^> 2x -^> 3x -^> 4x)%RST%
+echo   %MAG%^|%RST%  %GLD%[ 1 ]%RST%  %WHT%Frame Generation / MFG%RST% : %GRN%!FG_MODE!%RST%   %GRY%(ini -^> off -^> 2x -^> 3x -^> 4x)%RST%
 echo   %MAG%^|%RST%  %GLD%[ 2 ]%RST%  %WHT%MFG Unlocker%RST%           : %GLD%!MFG_UNLOCKER!%RST%
 echo   %MAG%^|%RST%  %GLD%[ 3 ]%RST%  %WHT%Hardware Profile%RST%       : %CYN%!HW_PROFILE!%RST%   %GRY%(auto / persia)%RST%
 echo   %MAG%^|%RST%  %GLD%[ 4 ]%RST%  %WHT%DLSS Preset%RST%            : %CYN%!DLSS_PRESET!%RST%   %GRY%(K / default)%RST%
@@ -366,7 +334,7 @@ set "OP="
 set /p "OP=  %MAG%OPTIONS >%RST% Choose [0-7]: "
 if "!OP!"=="0" exit /b 0
 if "!OP!"=="1" (
-    if /i "!FG_MODE!"=="off" (set "FG_MODE=2x") else if /i "!FG_MODE!"=="2x" (set "FG_MODE=3x") else if /i "!FG_MODE!"=="3x" (set "FG_MODE=4x") else (set "FG_MODE=off")
+    if /i "!FG_MODE!"=="ini" (set "FG_MODE=off") else if /i "!FG_MODE!"=="off" (set "FG_MODE=2x") else if /i "!FG_MODE!"=="2x" (set "FG_MODE=3x") else if /i "!FG_MODE!"=="3x" (set "FG_MODE=4x") else (set "FG_MODE=ini")
 )
 if "!OP!"=="2" (if /i "!MFG_UNLOCKER!"=="ON" (set "MFG_UNLOCKER=OFF") else (set "MFG_UNLOCKER=ON"))
 if "!OP!"=="3" (if /i "!HW_PROFILE!"=="persia" (set "HW_PROFILE=auto") else (set "HW_PROFILE=persia"))
@@ -569,7 +537,7 @@ if "!IS_PERSIA_PRESET!"=="1" (
 )
 
 set "TEMP_FG_OFF=0"
-if /i not "!EFF_FG!"=="off" if /i "!GPU_VENDOR!"=="NVIDIA" (
+if /i not "!EFF_FG!"=="ini" if /i not "!EFF_FG!"=="off" if /i "!GPU_VENDOR!"=="NVIDIA" (
     call :PROBE_STATUS
     if "!SL_STAT!"=="[MISSING]" goto WARN_MISSING_FG
     if /i "!EFF_UNLOCKER!"=="ON" if "!MFG_STAT!"=="[MISSING]" if /i not "!EFF_FG!"=="2x" goto WARN_MISSING_FG
@@ -624,25 +592,23 @@ if /i "%GPU_VENDOR%"=="NVIDIA" (
     if /i "%EFF_PRESET%"=="K" set "LARP_DLSS_PRESET=K"
     if exist "%APP_DIR%dlss\nvngx_dlss.dll" set "LARP_DLSS_PATH=%APP_DIR%dlss"
     if exist "%APP_DIR%streamline\sl.interposer.dll" set "LARP_STREAMLINE_DIR=%APP_DIR%streamline"
+    if /i "%EFF_UNLOCKER%"=="ON" (
+        if exist "%APP_DIR%mfg\MFGUnlocker.dll" (
+            set "LARP_MFG_UNLOCKER=%APP_DIR%mfg\MFGUnlocker.dll"
+        ) else if exist "%APP_DIR%MFGUnlocker.dll" (
+            set "LARP_MFG_UNLOCKER=%APP_DIR%MFGUnlocker.dll"
+        )
+    )
 )
 if exist "%APP_DIR%fsr\amd_fidelityfx_loader_dx12.dll" set "LARP_FSR_PATH=%APP_DIR%fsr"
 
-if /i "%EFF_FG%"=="off" (
+if /i "%EFF_FG%"=="ini" (
+    rem Let settings.ini / F10 control frame_generation and frame_generator
+) else if /i "%EFF_FG%"=="off" (
     set "LARP_FRAME_GENERATION=off"
 ) else (
     set "LARP_FRAME_GENERATION=%EFF_FG%"
-    if /i "%GPU_VENDOR%"=="NVIDIA" (
-        set "LARP_FRAME_GENERATOR=dlss"
-        if /i "%EFF_UNLOCKER%"=="ON" (
-            if exist "%APP_DIR%mfg\MFGUnlocker.dll" (
-                set "LARP_MFG_UNLOCKER=%APP_DIR%mfg\MFGUnlocker.dll"
-            ) else if exist "%APP_DIR%MFGUnlocker.dll" (
-                set "LARP_MFG_UNLOCKER=%APP_DIR%MFGUnlocker.dll"
-            )
-        )
-    ) else (
-        set "LARP_FRAME_GENERATOR=fsr"
-    )
+    if "%IS_PERSIA_PRESET%"=="1" if /i "%GPU_VENDOR%"=="NVIDIA" set "LARP_FRAME_GENERATOR=dlss"
 )
 
 pushd "%APP_DIR%"
