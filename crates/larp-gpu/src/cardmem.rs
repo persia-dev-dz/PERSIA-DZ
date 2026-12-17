@@ -168,8 +168,36 @@ const MARGIN_LEAST: u64 = 160 << 20;
 /// aligned with 88% eviction threshold) so streaming bursts stay in local GDDR6 without PCIe `shared` spill.
 const PERSIA_MARGIN_LEAST: u64 = 640 << 20;
 const PERSIA_SHARED_PRESSURE_BYTES: u64 = 96 << 20;
+const PERSIA_LOW_RAM_MB: u64 = 3072;
 
 static SHARED_USED: AtomicU64 = AtomicU64::new(0);
+static AVAIL_PHYS_MB: AtomicU64 = AtomicU64::new(u64::MAX);
+static RAM_SAMPLE_MS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(windows)]
+fn refresh_avail_phys_throttled() {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let now = crate::host::now_ms();
+    let prev = RAM_SAMPLE_MS.load(Relaxed);
+    if now < prev.saturating_add(250)
+        || RAM_SAMPLE_MS.compare_exchange(prev, now, Relaxed, Relaxed).is_err()
+    {
+        return;
+    }
+    let mut system = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: valid initialized MEMORYSTATUSEX struct of declared dwLength.
+    if unsafe { GlobalMemoryStatusEx(&mut system) } != 0 {
+        AVAIL_PHYS_MB.store(system.ullAvailPhys >> 20, Relaxed);
+    }
+}
+
+pub(crate) fn avail_phys_low() -> bool {
+    let mb = AVAIL_PHYS_MB.load(Relaxed);
+    mb != u64::MAX && mb < PERSIA_LOW_RAM_MB
+}
 
 /// Latest sampled DXGI non-local (`shared` system RAM) card spillover in bytes.
 pub(crate) fn shared_spill_bytes() -> u64 {
@@ -177,13 +205,16 @@ pub(crate) fn shared_spill_bytes() -> u64 {
 }
 
 /// Returns `true` when `PERSIA_6GB_16GB` is active and either local VRAM is at/past
-/// its 450 MiB headroom target, OS DXGI budget pressure event/88% threshold fired,
-/// or `shared` system-RAM spillover exceeds 192 MiB.
+/// its headroom target, OS DXGI budget pressure event fired, `shared` system-RAM
+/// spillover exceeds 96 MiB, or available host physical RAM drops below 3.0 GiB.
 pub(crate) fn persia_pressured() -> bool {
     if !crate::profile::is_persia() {
         return false;
     }
-    if shared_spill_bytes() > PERSIA_SHARED_PRESSURE_BYTES || crate::vram_budget::check_pressure_event() {
+    if shared_spill_bytes() > PERSIA_SHARED_PRESSURE_BYTES
+        || avail_phys_low()
+        || crate::vram_budget::check_pressure_event()
+    {
         return true;
     }
     figures().is_some_and(|f| f.budget != 0 && f.used >= f.target())
@@ -233,6 +264,10 @@ fn refresh_look(l: &mut Look) {
 
 /// Sample after a large allocation without resetting this frame's placement accounting.
 pub(crate) fn fresh_figures() -> Option<Figures> {
+    #[cfg(windows)]
+    if crate::profile::is_persia() {
+        refresh_avail_phys_throttled();
+    }
     let asked = ASKED.load(Relaxed);
     crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, _nl_budget, non_local]| {
         SHARED_USED.store(non_local, Relaxed);

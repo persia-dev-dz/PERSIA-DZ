@@ -350,6 +350,11 @@ pub(crate) fn pool_card_bytes(pool: Pool) -> u64 {
     BYTES[pool as usize][Place::Card as usize].load(Ordering::Relaxed)
 }
 
+/// Lock-free PC-side bytes currently accounted to `pool`.
+pub(crate) fn pool_pc_bytes(pool: Pool) -> u64 {
+    BYTES[pool as usize][Place::Pc as usize].load(Ordering::Relaxed)
+}
+
 /// Lock-free free bytes inside `crate::heaps` card pools (excluding D3D12MA streamed slack).
 pub(crate) fn placed_card_free_bytes() -> u64 {
     HEAPS[Place::Card as usize]

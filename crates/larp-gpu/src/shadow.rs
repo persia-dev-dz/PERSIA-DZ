@@ -945,38 +945,67 @@ fn pooled(n: usize) -> Vec<u8> {
     v
 }
 
-/// Maximum total capacity (64 MiB) and single-buffer ceiling retained in [`POOL`].
+/// Maximum total capacity (64 MiB on Standard; 32 MiB / 16 MiB on Persia) and
+/// single-buffer ceiling retained in [`POOL`].
 const SNAPSHOT_POOL_KEPT: usize = 64 << 20;
+const PERSIA_SNAPSHOT_POOL_KEPT: usize = 32 << 20;
+const PERSIA_SNAPSHOT_POOL_PRESSURE_KEPT: usize = 16 << 20;
+
+fn snapshot_pool_limit_for(persia: bool, pressured: bool) -> (usize, usize) {
+    if !persia {
+        (8, SNAPSHOT_POOL_KEPT)
+    } else if pressured {
+        (4, PERSIA_SNAPSHOT_POOL_PRESSURE_KEPT)
+    } else {
+        (6, PERSIA_SNAPSHOT_POOL_KEPT)
+    }
+}
+
+fn trim_pool_to(pool: &mut Vec<Vec<u8>>, max_len: usize, max_bytes: usize) -> Vec<Vec<u8>> {
+    pool.sort_by_key(|v| std::cmp::Reverse(v.capacity()));
+    let mut dropped = if pool.len() > max_len {
+        pool.drain(max_len..).collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    let mut total = 0usize;
+    let mut i = 0;
+    while i < pool.len() {
+        let next = total.saturating_add(pool[i].capacity());
+        if next <= max_bytes {
+            total = next;
+            i += 1;
+        } else {
+            dropped.push(pool.remove(i));
+        }
+    }
+    dropped
+}
+
+/// Drops excess CPU snapshot buffers held in [`POOL`] outside the lock.
+fn trim_snapshot_pool() {
+    let (max_len, max_bytes) =
+        snapshot_pool_limit_for(crate::profile::is_persia(), crate::cardmem::persia_pressured());
+    let dropped = match POOL.try_lock() {
+        Ok(mut pool) => trim_pool_to(&mut pool, max_len, max_bytes),
+        Err(_) => return,
+    };
+    drop(dropped);
+}
 
 /// Returns a snapshot buffer to the pool: refuses zero-capacity buffers and
-/// single buffers larger than [`SNAPSHOT_POOL_KEPT`], keeps at most 8 buffers
-/// totaling at most [`SNAPSHOT_POOL_KEPT`] bytes, and drops evictions outside
-/// [`POOL`]'s lock.
+/// single buffers larger than the profile ceiling, keeps at most `max_len` buffers
+/// totaling at most `max_bytes`, and drops evictions outside [`POOL`]'s lock.
 fn give_back(v: Vec<u8>) {
-    if v.capacity() == 0 || v.capacity() > SNAPSHOT_POOL_KEPT {
+    let (max_len, max_bytes) =
+        snapshot_pool_limit_for(crate::profile::is_persia(), crate::cardmem::persia_pressured());
+    if v.capacity() == 0 || v.capacity() > max_bytes {
         return;
     }
     let dropped = {
         let mut pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
         pool.push(v);
-        pool.sort_by_key(|v| std::cmp::Reverse(v.capacity()));
-        let mut dropped = if pool.len() > 8 {
-            pool.drain(8..).collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
-        let mut total = 0usize;
-        let mut i = 0;
-        while i < pool.len() {
-            let next = total.saturating_add(pool[i].capacity());
-            if next <= SNAPSHOT_POOL_KEPT {
-                total = next;
-                i += 1;
-            } else {
-                dropped.push(pool.remove(i));
-            }
-        }
-        dropped
+        trim_pool_to(&mut pool, max_len, max_bytes)
     };
     drop(dropped);
 }
@@ -2105,6 +2134,9 @@ pub(crate) fn window_use() -> [u64; 7] {
 /// again. Called before a submission starts, by the thread that submits.
 pub(crate) fn let_go_idle() {
     crate::ownedslab::trim_tail_if_over_cap();
+    if crate::profile::is_persia() {
+        trim_snapshot_pool();
+    }
     let persia = crate::profile::is_persia() && persia_copy_ring_enabled();
     let total_copies = if persia {
         crate::hostmem::pool_card_bytes(crate::hostmem::Pool::Copies)

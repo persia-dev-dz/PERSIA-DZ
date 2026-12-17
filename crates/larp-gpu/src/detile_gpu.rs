@@ -64,7 +64,7 @@ const SCRATCH_ARENAS_MAX: usize = 4;
 const SCRATCH_ARENAS_TIGHT: usize = 3;
 const SCRATCH_ARENAS_PERSIA: usize = 2;
 const SCRATCH_IDLE_MS: u64 = 10_000;
-const PERSIA_SCRATCH_IDLE_MS: u64 = 2_500;
+const PERSIA_SCRATCH_IDLE_MS: u64 = 600;
 
 struct ScratchPool<T> {
     arenas: Vec<Arc<Scratch<T>>>,

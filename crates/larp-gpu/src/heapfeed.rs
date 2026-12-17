@@ -1910,19 +1910,28 @@ impl Pending {
     }
 }
 
+fn parse_unlocked_feed(raw: Option<&str>, persia_active: bool) -> bool {
+    match raw.map(str::trim) {
+        Some(v) if matches!(v.to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no") => false,
+        Some(v) if matches!(v.to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes") => true,
+        _ => !persia_active,
+    }
+}
+
 /// Whether announcements use the 8-shard unlocked-copy path: `LARP_OPT_FEED_UNLOCKED`,
-/// on by default; set `=0` to fall back to the single-lock feed coalescer.
+/// on by default on Standard profile, and defaults off (`=0`) under `PERSIA_6GB_16GB` to
+/// cut CPU submission waits and avoid 8 separate shard upload staging rings in 16 GB RAM.
 fn outside_lock() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = !std::env::var("LARP_OPT_FEED_UNLOCKED")
-            .ok()
-            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
-        if !on {
+    static RAW: OnceLock<Option<String>> = OnceLock::new();
+    let raw = RAW.get_or_init(|| std::env::var("LARP_OPT_FEED_UNLOCKED").ok());
+    let on = parse_unlocked_feed(raw.as_deref(), crate::profile::is_persia());
+    static LOGGED: OnceLock<()> = OnceLock::new();
+    if !on {
+        LOGGED.get_or_init(|| {
             tracing::info!("the fed graphics heap: bytes taken under the feed's lock (LARP_OPT_FEED_UNLOCKED=0), no shards");
-        }
-        on
-    })
+        });
+    }
+    on
 }
 
 /// The queue's generation: moved on by each submission that takes the queue.
@@ -5097,6 +5106,14 @@ mod tests {
         let off = append_taken(&mut scratch, src.as_ptr() as usize, src.len());
         assert_eq!(off, 3);
         assert_eq!(scratch, [0xAA, 0xBB, 0xCC, 0x11, 0x22, 0x33, 0x44, 0x55]);
+    }
+
+    #[test]
+    fn persia_defaults_locked_feed_and_honors_explicit_override() {
+        assert!(parse_unlocked_feed(None, false));
+        assert!(!parse_unlocked_feed(None, true));
+        assert!(parse_unlocked_feed(Some("1"), true));
+        assert!(!parse_unlocked_feed(Some("0"), false));
     }
 
     #[test]

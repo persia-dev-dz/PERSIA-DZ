@@ -35,6 +35,34 @@ const ARENA_PIECE_MOST: u64 = 4 << 20;
 /// Maximum number of idle spare arenas retained per [`Staging`] after each sweep (#1403).
 const MAX_IDLE_ARENAS: usize = 4;
 const IDLE_MS: u64 = 5_000;
+const PERSIA_MAX_IDLE_ARENAS: usize = 1;
+const PERSIA_IDLE_MS: u64 = 500;
+const PERSIA_PRESSURE_IDLE_MS: u64 = 120;
+
+pub(crate) fn persia_staging_limits(
+    persia: bool,
+    pressured: bool,
+    over_upload_cap: bool,
+) -> (usize, u64) {
+    if !persia {
+        (MAX_IDLE_ARENAS, IDLE_MS)
+    } else if pressured || over_upload_cap {
+        (0, PERSIA_PRESSURE_IDLE_MS)
+    } else {
+        (PERSIA_MAX_IDLE_ARENAS, PERSIA_IDLE_MS)
+    }
+}
+
+fn current_trim_limits() -> (usize, u64) {
+    let persia = crate::profile::is_persia();
+    if !persia {
+        return (MAX_IDLE_ARENAS, IDLE_MS);
+    }
+    let cap = crate::profile::current().map_or(128 << 20, |p| p.policy.upload_staging_cap_bytes);
+    let upload_pc = crate::hostmem::pool_pc_bytes(crate::hostmem::Pool::Upload);
+    let pressured = crate::cardmem::persia_pressured();
+    persia_staging_limits(true, pressured, upload_pc > cap)
+}
 
 /// Upload memory cut for one upload: the CPU writes the piece, and the
 /// copy of the submission that takes it reads it.
@@ -83,8 +111,13 @@ impl Usage {
         self.waiting == 0 && self.sent_in <= finished
     }
 
+    #[cfg(test)]
     fn expired(&mut self, finished: u64, now: u64) -> bool {
-        self.reusable(finished) && now.saturating_sub(*self.idle_since.get_or_insert(now)) >= IDLE_MS
+        self.expired_after(finished, now, IDLE_MS)
+    }
+
+    fn expired_after(&mut self, finished: u64, now: u64, idle_ms: u64) -> bool {
+        self.reusable(finished) && now.saturating_sub(*self.idle_since.get_or_insert(now)) >= idle_ms
     }
 }
 
@@ -168,10 +201,21 @@ impl<B> Staging<B> {
         }
     }
 
-    /// Takes spare arenas beyond [`MAX_IDLE_ARENAS`] or unused for [`IDLE_MS`].
+    /// Takes spare arenas beyond policy idle count or idle window.
     /// Keeps the current arena ready for the next cut. The caller drops the
     /// returned buffers outside its lock.
     pub(crate) fn trim(&mut self, finished: u64, now: u64) -> Vec<B> {
+        let (max_idle, idle_ms) = current_trim_limits();
+        self.trim_for(finished, now, max_idle, idle_ms)
+    }
+
+    pub(crate) fn trim_for(
+        &mut self,
+        finished: u64,
+        now: u64,
+        max_idle: usize,
+        idle_ms: u64,
+    ) -> Vec<B> {
         let mut idle = 0usize;
         let mut released = Vec::new();
         for (i, slot) in self.arenas.iter_mut().enumerate() {
@@ -182,7 +226,7 @@ impl<B> Staging<B> {
                 continue;
             };
             if arena.usage.reusable(finished) {
-                if arena.usage.expired(finished, now) || idle >= MAX_IDLE_ARENAS {
+                if arena.usage.expired_after(finished, now, idle_ms) || idle >= max_idle {
                     released.push(slot.take().unwrap().buffer);
                 } else {
                     idle += 1;
@@ -192,7 +236,7 @@ impl<B> Staging<B> {
         while self.arenas.last().is_some_and(Option::is_none) {
             self.arenas.pop();
         }
-        if self.arenas.is_empty() && self.arenas.capacity() > MAX_IDLE_ARENAS {
+        if self.arenas.is_empty() && self.arenas.capacity() > max_idle {
             self.arenas.shrink_to_fit();
         }
         released
@@ -496,5 +540,36 @@ mod tests {
         assert_eq!(staging.arenas.len(), 9);
         assert!(staging.arenas[0].is_none());
         assert!(staging.arenas[4].is_none());
+    }
+
+    #[test]
+    fn persia_staging_policy_reclaims_upload_ram_aggressively() {
+        assert_eq!(persia_staging_limits(false, false, false), (MAX_IDLE_ARENAS, IDLE_MS));
+        assert_eq!(persia_staging_limits(true, false, false), (PERSIA_MAX_IDLE_ARENAS, PERSIA_IDLE_MS));
+        assert_eq!(persia_staging_limits(true, true, false), (0, PERSIA_PRESSURE_IDLE_MS));
+        assert_eq!(persia_staging_limits(true, false, true), (0, PERSIA_PRESSURE_IDLE_MS));
+
+        let mut staging = Staging {
+            arenas: vec![
+                Some(Arena {
+                    buffer: 1usize,
+                    data: std::ptr::null_mut(),
+                    used: ARENA,
+                    usage: Usage { waiting: 0, sent_in: 5, idle_since: Some(0) },
+                }),
+                Some(Arena {
+                    buffer: 2usize,
+                    data: std::ptr::null_mut(),
+                    used: ARENA,
+                    usage: Usage { waiting: 0, sent_in: 5, idle_since: Some(100) },
+                }),
+            ],
+            current: Some(0),
+            name: "persia upload",
+            made: |_, _| {},
+        };
+        let released = staging.trim_for(10, 100 + PERSIA_PRESSURE_IDLE_MS, 0, PERSIA_PRESSURE_IDLE_MS);
+        assert_eq!(released, vec![2]);
+        assert_eq!(staging.arenas.len(), 1);
     }
 }
