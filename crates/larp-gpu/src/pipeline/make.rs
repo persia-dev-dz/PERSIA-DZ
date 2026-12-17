@@ -2949,11 +2949,27 @@ fn hold_workers_for(logical: usize, ram_gib: Option<u64>) -> usize {
 // AMD's driver compiler can crash with more than eight jobs in flight
 // (larp #208). Keep explicit overrides and the lower memory caps.
 fn worker_limits(logical: usize, ram_gib: Option<u64>, asked: Option<usize>, amd: bool) -> (usize, usize) {
+    worker_limits_for(logical, ram_gib, asked, amd, crate::profile::is_persia())
+}
+
+fn worker_limits_for(
+    logical: usize,
+    ram_gib: Option<u64>,
+    asked: Option<usize>,
+    amd: bool,
+    persia: bool,
+) -> (usize, usize) {
     if let Some(n) = asked {
         return (n, n);
     }
     let cap = if amd { 8 } else { usize::MAX };
-    (default_workers_for(logical, ram_gib).min(cap), hold_workers_for(logical, ram_gib).min(cap))
+    // Under PERSIA_6GB_16GB (6C/12T target), cap in-world compiler workers at 2 so
+    // live frame submission keeps full core headroom while startup hold bursts up to 4.
+    let steady_cap = if persia { cap.min(THROTTLED_WORKERS) } else { cap };
+    (
+        default_workers_for(logical, ram_gib).min(steady_cap),
+        hold_workers_for(logical, ram_gib).min(cap),
+    )
 }
 
 /// Free physical RAM each pipeline worker is sized for at the start
@@ -4626,5 +4642,13 @@ mod tests {
         assert_eq!(parse_pipeline_wait_budget(None, true), PERSIA_WAIT_BUDGET);
         assert_eq!(parse_pipeline_wait_budget(Some("0"), true), Duration::MAX);
         assert_eq!(parse_pipeline_wait_budget(Some("12"), true), Duration::from_millis(12));
+    }
+
+    #[test]
+    fn persia_caps_steady_compiler_workers_at_two() {
+        // 12T / 16 GiB: standard uses 4 steady workers; Persia caps steady at 2 while keeping 4 on hold.
+        assert_eq!(super::worker_limits_for(12, Some(16), None, false, false), (4, 4));
+        assert_eq!(super::worker_limits_for(12, Some(16), None, false, true), (2, 4));
+        assert_eq!(super::worker_limits_for(12, Some(16), Some(6), false, true), (6, 6));
     }
 }

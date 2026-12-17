@@ -2754,6 +2754,7 @@ const COMPACT_CALM_TEXTURES: usize = 12;
 /// (thousandths of its size).
 const COMPACT_HEAPS: usize = 64;
 const SPARSE_MILLI: u64 = 500;
+const SPARSE_MILLI_PERSIA: u64 = 650;
 /// Relocations refused in a look before it ends (no room in fuller heaps).
 const COMPACT_MOST_REFUSED: u32 = 4;
 
@@ -2872,7 +2873,12 @@ fn sparse_heaps() -> Option<SparseHeaps> {
     } else {
         compaction_pressure(figures, always)?
     };
-    let (ids, free) = crate::texheap::sparse(SPARSE_MILLI, COMPACT_HEAPS)?;
+    let sparse_milli = if persia && (pressured || card_over) {
+        SPARSE_MILLI_PERSIA
+    } else {
+        SPARSE_MILLI
+    };
+    let (ids, free) = crate::texheap::sparse(sparse_milli, COMPACT_HEAPS)?;
     if ids.is_empty() || free == 0 {
         return None;
     }

@@ -3300,6 +3300,8 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
     let scratches: Vec<u64> = (0..count).map(|i| read::<u64>(descs as u64 + i * 80 + 0x28).unwrap_or(0)).collect();
     let ordered_scratches = ordered_scratch_addresses(&scratches);
     let amd = larp_shader::emit::host_is_amd();
+    let rt_throttle = persia_rt_throttle_enabled();
+    let frame = if rt_throttle { crate::frame::current() } else { 0 };
     let mut jobs = Vec::new();
     for i in 0..count {
         let d = descs as u64 + i * 80;
@@ -3308,14 +3310,6 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
         if let Some(mut job) = job(dest, d + 8) {
             job.posts = posts;
             size_job(ready, &mut job);
-            // An update writes where its source stands and needs the source's bytes (D3D12: "the
-            // memory requirement for the output acceleration structure is the same as in the
-            // input"), not a full build's: the title updates a compacted structure in the range
-            // it allocated at the compacted size. An update with no structure to update is made
-            // a full build ([`record_jobs`]) and needs a full build's.
-            // In particular a Radeon compaction-flag mismatch promotes the
-            // refit to a full build. Place an oversized BLAS in a slab now,
-            // while it is safe to consult the title's allocation table.
             let standing = if job.flags & PERFORM_UPDATE != 0 {
                 let m = map_read();
                 m.as_ref().and_then(|m| m.get(&dest)).and_then(|s| {
@@ -3325,6 +3319,11 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
             } else {
                 None
             };
+            if job.posts.is_empty()
+                && should_throttle_blas_refit(rt_throttle, job.top, standing.is_some(), frame)
+            {
+                continue;
+            }
             let (need, what) = match standing {
                 Some(size) => (size, "an update"),
                 None if job.flags & PERFORM_UPDATE != 0 => (job.info.ResultDataMaxSizeInBytes, "a rebuilt structure"),
@@ -8271,12 +8270,21 @@ mod cpu_overhaul_tests {
     }
 }
 
-#[cfg(test)]
-fn parse_persia_rt_throttle(raw: Option<&str>, _persia_active: bool) -> bool {
-    matches!(raw.map(str::trim), Some("1" | "on" | "true" | "ON" | "TRUE"))
+fn parse_persia_rt_throttle(raw: Option<&str>, persia_active: bool) -> bool {
+    match raw.map(str::trim) {
+        Some("0" | "off" | "false" | "OFF" | "FALSE") => false,
+        Some("1" | "on" | "true" | "ON" | "TRUE") => true,
+        _ => persia_active,
+    }
 }
 
-#[cfg(test)]
+fn persia_rt_throttle_enabled() -> bool {
+    static RAW: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let raw = RAW.get_or_init(|| std::env::var("LARP_PERSIA_RT_THROTTLE").ok());
+    parse_persia_rt_throttle(raw.as_deref(), crate::profile::is_persia())
+}
+
+#[inline]
 fn should_throttle_blas_refit(enabled: bool, top: bool, updating: bool, frame: u64) -> bool {
     enabled && !top && updating && (frame & 1) == 1
 }
@@ -8288,8 +8296,8 @@ mod persia_rt_throttle_tests {
     #[test]
     fn static_blas_refit_throttles_on_odd_frames_only_preserving_tlas() {
         assert!(!parse_persia_rt_throttle(None, false));
-        assert!(!parse_persia_rt_throttle(None, true));
-        assert!(parse_persia_rt_throttle(Some("1"), true));
+        assert!(parse_persia_rt_throttle(None, true));
+        assert!(parse_persia_rt_throttle(Some("1"), false));
         assert!(!parse_persia_rt_throttle(Some("0"), true));
 
         // TLAS updates and full builds never throttle.

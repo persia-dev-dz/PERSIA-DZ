@@ -44,6 +44,7 @@ set "OVERLAY_MODE=full"
 set "DLSS_INT8=off"
 set "MOD_MENU=ON"
 set "FPS_CAP=ini"
+set "REFLEX2_WARP=OFF"
 
 if exist "%CFG_FILE%" call "%CFG_FILE%"
 if not defined GPU_TIER set "GPU_TIER=low"
@@ -54,6 +55,7 @@ if not defined OVERLAY_MODE set "OVERLAY_MODE=full"
 if not defined DLSS_INT8 set "DLSS_INT8=off"
 if not defined MOD_MENU set "MOD_MENU=ON"
 if not defined FPS_CAP set "FPS_CAP=ini"
+if not defined REFLEX2_WARP set "REFLEX2_WARP=OFF"
 
 if not defined GPU_VENDOR call :GPU_WIZARD
 if not defined GTA_DIR call :CONFIG_GTA
@@ -79,22 +81,26 @@ echo                       %BG_CYN%  SELECT LAUNCH MODE  %RST%
 echo.
 echo       %CYN%[ 1 ]%RST%  %BOLD%%WHT%LAUNCH  -  XBOX SERIES S%RST%       %GRY%(Best FPS / 6GB-8GB GPUs)%RST%
 echo       %BLU%[ 2 ]%RST%  %BOLD%%WHT%LAUNCH  -  XBOX SERIES X%RST%       %GRY%(Higher Graphics / 8GB+ GPUs)%RST%
-echo       %GLD%[ 3 ]%RST%  %BOLD%%GLD%PRESET PERSIA 30 FPS NICE%RST%    %GRY%(6GB + DLSS Perf K + 2x FG + Sharp Tex)%RST%
-echo       %GRN%[ 4 ]%RST%  %BOLD%%WHT%LAUNCH  -  NO-MODS BASELINE%RST%    %GRY%(Clean Series S + LARP_NO_MODS=1)%RST%
+echo       %GLD%[ 3 ]%RST%  %BOLD%%GLD%PRESET PERSIA 30 FPS NICE%RST%    %GRY%(Balanced 1120x624 + 2x FG + Preset K)%RST%
+echo       %GLD%[ 4 ]%RST%  %BOLD%%WHT%PRESET PERSIA MAX FPS%RST%        %GRY%(Perf 960x544 + 2x FG + Max Headroom)%RST%
+echo       %GRN%[ 5 ]%RST%  %BOLD%%WHT%LAUNCH  -  NO-MODS BASELINE%RST%    %GRY%(Clean Series S + LARP_NO_MODS=1)%RST%
 echo.
 echo   %GRY%------------------------------------------------------------------------------%RST%
-echo       %MAG%[ 5 ]%RST%  %BOLD%%MAG%CONFIGURE%RST%  %GRY%(GTA / Unlocker / Res 4K / GPU / Runtimes / INI / Cache)%RST%
+echo       %CYN%[ P ]%RST%  %BOLD%%CYN%PRE-WARM SHADERS%RST%             %GRY%(Compile full pipeline cache before play)%RST%
+echo       %MAG%[ 6 ]%RST%  %BOLD%%MAG%CONFIGURE%RST%  %GRY%(GTA / Unlocker / Res 4K / GPU / Runtimes / INI / Cache)%RST%
 echo       %RED%[ 0 ]%RST%  %WHT%EXIT%RST%
 echo   %GRY%------------------------------------------------------------------------------%RST%
 echo.
 set "CH="
-set /p "CH=  %CYN%PERSIA >%RST% Choose [0-5]: "
+set /p "CH=  %CYN%PERSIA >%RST% Choose [0-6 / P]: "
 
 if "!CH!"=="1" goto LAUNCH_SERIES_S
 if "!CH!"=="2" goto LAUNCH_SERIES_X
 if "!CH!"=="3" goto LAUNCH_PERSIA_3050
-if "!CH!"=="4" goto LAUNCH_NO_MODS
-if "!CH!"=="5" goto CONFIG_MENU
+if "!CH!"=="4" goto LAUNCH_PERSIA_MAXFPS
+if "!CH!"=="5" goto LAUNCH_NO_MODS
+if /i "!CH!"=="P" (call :PREWARM_SHADERS & goto MAIN_MENU)
+if "!CH!"=="6" goto CONFIG_MENU
 if "!CH!"=="0" goto END
 goto MAIN_MENU
 
@@ -338,12 +344,13 @@ echo   %MAG%^|%RST%  %GLD%[ 7 ]%RST%  %WHT%F9 Perf Overlay%RST%        : %WHT%!O
 echo   %MAG%^|%RST%  %GLD%[ 8 ]%RST%  %WHT%DLSS INT8 Mode%RST%         : %CYN%!DLSS_INT8!%RST%   %GRY%(off / auto-int8 / auto-perf)%RST%
 echo   %MAG%^|%RST%  %GLD%[ 9 ]%RST%  %WHT%Mod Menu (Alt+F7)%RST%      : %GRN%!MOD_MENU!%RST%   %GRY%(ON / OFF; Alt+Arrows/Enter/Back/-)%RST%
 echo   %MAG%^|%RST%  %GLD%[ F ]%RST%  %WHT%FPS Cap (Frame Pacer)%RST%  : %CYN%!FPS_CAP!%RST%   %GRY%(ini / off / 30 / 40 / 60)%RST%
+echo   %MAG%^|%RST%  %GLD%[ W ]%RST%  %WHT%Reflex 2 Frame Warp%RST%    : %CYN%!REFLEX2_WARP!%RST%   %GRY%(OFF recommended with 2x FG)%RST%
 echo   %MAG%+------------------------------------------------------------------------------+%RST%
 echo.
 echo       %GRY%[ 0 ]  BACK%RST%
 echo.
 set "OP="
-set /p "OP=  %MAG%OPTIONS >%RST% Choose [0-9 / F]: "
+set /p "OP=  %MAG%OPTIONS >%RST% Choose [0-9 / F / W]: "
 if "!OP!"=="0" exit /b 0
 if "!OP!"=="1" (
     if /i "!FG_MODE!"=="ini" (set "FG_MODE=off") else if /i "!FG_MODE!"=="off" (set "FG_MODE=2x") else if /i "!FG_MODE!"=="2x" (set "FG_MODE=3x") else if /i "!FG_MODE!"=="3x" (set "FG_MODE=4x") else (set "FG_MODE=ini")
@@ -363,6 +370,7 @@ if "!OP!"=="9" (if /i "!MOD_MENU!"=="ON" (set "MOD_MENU=OFF") else (set "MOD_MEN
 if /i "!OP!"=="F" (
     if /i "!FPS_CAP!"=="ini" (set "FPS_CAP=30") else if "!FPS_CAP!"=="30" (set "FPS_CAP=40") else if "!FPS_CAP!"=="40" (set "FPS_CAP=60") else if "!FPS_CAP!"=="60" (set "FPS_CAP=off") else (set "FPS_CAP=ini")
 )
+if /i "!OP!"=="W" (if /i "!REFLEX2_WARP!"=="ON" (set "REFLEX2_WARP=OFF") else (set "REFLEX2_WARP=ON"))
 call :SAVE_CONFIG
 goto OPTIONS_MENU
 
@@ -516,6 +524,7 @@ exit /b 0
 set "LAUNCH_CONSOLE=series-s"
 set "LAUNCH_LABEL=XBOX SERIES S"
 set "IS_PERSIA_PRESET=0"
+set "PRESET_FILE="
 set "FORCE_NO_MODS=0"
 goto DO_LAUNCH
 
@@ -523,13 +532,23 @@ goto DO_LAUNCH
 set "LAUNCH_CONSOLE=series-x"
 set "LAUNCH_LABEL=XBOX SERIES X"
 set "IS_PERSIA_PRESET=0"
+set "PRESET_FILE="
 set "FORCE_NO_MODS=0"
 goto DO_LAUNCH
 
 :LAUNCH_PERSIA_3050
 set "LAUNCH_CONSOLE=series-s"
-set "LAUNCH_LABEL=PRESET PERSIA 30 FPS NICE (6GB + 2x FG)"
+set "LAUNCH_LABEL=PRESET PERSIA 30 FPS NICE (Balanced 1120x624 + 2x FG)"
 set "IS_PERSIA_PRESET=1"
+set "PRESET_FILE=presets\persia_nice_30fps_6gb.ini"
+set "FORCE_NO_MODS=0"
+goto DO_LAUNCH
+
+:LAUNCH_PERSIA_MAXFPS
+set "LAUNCH_CONSOLE=series-s"
+set "LAUNCH_LABEL=PRESET PERSIA MAX FPS (Perf 960x544 + 2x FG)"
+set "IS_PERSIA_PRESET=1"
+set "PRESET_FILE=presets\persia_maxfps_6gb.ini"
 set "FORCE_NO_MODS=0"
 goto DO_LAUNCH
 
@@ -537,8 +556,42 @@ goto DO_LAUNCH
 set "LAUNCH_CONSOLE=series-s"
 set "LAUNCH_LABEL=XBOX SERIES S - NO-MODS BASELINE (LARP_NO_MODS=1)"
 set "IS_PERSIA_PRESET=0"
+set "PRESET_FILE="
 set "FORCE_NO_MODS=1"
 goto DO_LAUNCH
+
+:PREWARM_SHADERS
+cls
+call :BANNER "%CYN%" "%GLD%"
+if not exist "%APP_DIR%persia.exe" (
+    echo   %RED%[ERR] persia.exe not found in: %APP_DIR%%RST%
+    pause
+    exit /b 1
+)
+if not exist "!SCARLETT_EXE!" (
+    echo   %RED%[ERR] game_scarlett_master.exe not found! Re-configuring...%RST%
+    call :CONFIG_GTA
+)
+echo   %CYN%Pre-warming full shader and D3D12 pipeline cache (zero live stutter)...%RST%
+echo   %GRY%Target: !SCARLETT_EXE!%RST%
+echo.
+setlocal DisableDelayedExpansion
+set "LARP_GAME_DIR=%GTA_DIR%"
+set "LARP_HARDWARE_PROFILE=%HW_PROFILE%"
+set "LARP_ASYNC_COMPUTE=%ASYNC_COMPUTE%"
+pushd "%APP_DIR%"
+"%APP_DIR%persia.exe" prepare-shaders "%SCARLETT_EXE%" --pipelines
+set "PW_ERR=%ERRORLEVEL%"
+popd
+endlocal & set "PW_ERR=%PW_ERR%"
+echo.
+if "%PW_ERR%"=="0" (
+    echo   %GRN%[OK] Shader pipeline cache pre-warmed cleanly!%RST%
+) else (
+    echo   %RED%[WARN] prepare-shaders exited with code %PW_ERR%.%RST%
+)
+pause
+exit /b 0
 
 :DO_LAUNCH
 if not exist "%APP_DIR%persia.exe" (
@@ -645,10 +698,12 @@ set "LARP_DLSS_INT8="
 set "LARP_DLSS_INT8_FG="
 set "LARP_NO_MODS="
 set "LARP_FRAME_RATE="
+set "LARP_FRAME_WARP_WITH_FG="
 
 if /i "%MOD_MENU%"=="OFF" set "LARP_NO_MODS=1"
 if "%FORCE_NO_MODS%"=="1" set "LARP_NO_MODS=1"
 if /i not "%FPS_CAP%"=="ini" set "LARP_FRAME_RATE=%FPS_CAP%"
+if /i not "%REFLEX2_WARP%"=="ON" set "LARP_FRAME_WARP_WITH_FG=0"
 
 if /i "%GPU_VENDOR%"=="NVIDIA" (
     if /i "%EFF_PRESET%"=="K" set "LARP_DLSS_PRESET=K"
@@ -734,6 +789,7 @@ echo set "OVERLAY_MODE=%OVERLAY_MODE%"
 echo set "DLSS_INT8=%DLSS_INT8%"
 echo set "MOD_MENU=%MOD_MENU%"
 echo set "FPS_CAP=%FPS_CAP%"
+echo set "REFLEX2_WARP=%REFLEX2_WARP%"
 ) > "%CFG_FILE%"
 endlocal
 exit /b 0
@@ -777,13 +833,15 @@ exit /b 0
 
 :APPLY_PRESET_INI
 call :FIND_SETTINGS_INI
-if exist "%APP_DIR%presets\persia_nice_30fps_6gb.ini" (
+set "ACTIVE_PRESET=%PRESET_FILE%"
+if not defined ACTIVE_PRESET set "ACTIVE_PRESET=presets\persia_nice_30fps_6gb.ini"
+if exist "%APP_DIR%!ACTIVE_PRESET!" (
     for %%I in ("!SETTINGS_INI!") do if not exist "%%~dpI" mkdir "%%~dpI" >nul 2>&1
     if exist "!SETTINGS_INI!" copy /y "!SETTINGS_INI!" "!SETTINGS_INI!.bak" >nul 2>&1
-    copy /y "%APP_DIR%presets\persia_nice_30fps_6gb.ini" "!SETTINGS_INI!" >nul 2>&1
-    echo   %GRN%[OK] Applied presets\persia_nice_30fps_6gb.ini ^(backup: .bak^)%RST%
+    copy /y "%APP_DIR%!ACTIVE_PRESET!" "!SETTINGS_INI!" >nul 2>&1
+    echo   %GRN%[OK] Applied !ACTIVE_PRESET! ^(backup: .bak^)%RST%
 ) else (
-    call :RUN_PS APPLY_GPU "!SETTINGS_INI!" "NVIDIA|dlss|performance|2x"
+    call :RUN_PS APPLY_GPU "!SETTINGS_INI!" "NVIDIA|dlss|balanced|2x"
 )
 timeout /t 1 >nul 2>&1
 exit /b 0

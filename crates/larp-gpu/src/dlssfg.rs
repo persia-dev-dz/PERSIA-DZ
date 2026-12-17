@@ -1241,7 +1241,12 @@ impl Presenting {
     /// finished (a new one if none has), runs it on the graphics queue and
     /// signals our fence behind it. False if there was no list or it did
     /// not run.
-    fn run(&mut self, host: &Host, record: impl FnOnce(&ID3D12GraphicsCommandList)) -> bool {
+    fn run(
+        &mut self,
+        host: &Host,
+        mark_gpu_end: bool,
+        record: impl FnOnce(&ID3D12GraphicsCommandList),
+    ) -> bool {
         let finished = self.reap();
         let index = match self.lists.iter().position(|l| l.sent <= finished) {
             Some(i) => i,
@@ -1276,7 +1281,9 @@ impl Presenting {
                 own.allocator.Reset()?;
                 own.list.Reset(&own.allocator, None)?;
                 record(&own.list);
-                gpu_timer_slot = crate::frame_pacer::record_graphics_frame_end(&own.list);
+                if mark_gpu_end {
+                    gpu_timer_slot = crate::frame_pacer::record_graphics_frame_end(&own.list);
+                }
                 own.list.Close()
             })()
         };
@@ -1291,7 +1298,9 @@ impl Presenting {
         }
         self.sent += 1;
         own.sent = self.sent;
-        crate::frame_pacer::finish_graphics_frame_submit(gpu_timer_slot, &self.fence, self.sent);
+        if let Some(slot) = gpu_timer_slot {
+            crate::frame_pacer::finish_graphics_frame_submit(Some(slot), &self.fence, self.sent);
+        }
         true
     }
 
@@ -1319,7 +1328,11 @@ impl Presenting {
         let whole = [pictures.made_for.0, pictures.made_for.1] == size;
         // The layer's panel over the picture, if one shows: its buffer.
         let mut panel = None;
-        let ran = self.run(host, |list| {
+        let mark_gpu_end = crate::frame_pacer::should_end_dlssfg_side_timer(
+            matches!(shown, Shown::Kept),
+            false,
+        );
+        let ran = self.run(host, mark_gpu_end, |list| {
             let mut state = D3D12_RESOURCE_STATE_PRESENT;
             let to = |state: &mut D3D12_RESOURCE_STATES, next: D3D12_RESOURCE_STATES| {
                 if *state != next {
@@ -1708,7 +1721,7 @@ pub(crate) fn present(
     let mut failure: Option<String> = None;
     let swap_chain = p.swap_chain.as_raw();
     let frame_ms = p.step.as_secs_f32() * 1000.0;
-    let ran = p.run(host, |list| {
+    let ran = p.run(host, false, |list| {
         if feature.is_none() {
             made = Some(make_feature(wanted).map(Arc::new));
             feature = made.clone().flatten();
@@ -2090,7 +2103,8 @@ fn streamline_frame(
     let mut field = p.warp_field.take();
     let mut field_recorded = false;
     let mut field_failed = false;
-    let ran = p.run(host, |list| {
+    let mark_gpu_end = crate::frame_pacer::should_end_dlssfg_side_timer(false, true);
+    let ran = p.run(host, mark_gpu_end, |list| {
         // SAFETY: an open list of ours; the title's picture read where its
         // layout holds a copy's read or bracketed to where one does; our
         // picture and input copies in their states of rest, left in them.

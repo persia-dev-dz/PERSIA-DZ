@@ -79,7 +79,8 @@
 ## Included Presets
 
 - [`presets/persia_rtx3050_6gb_mfg3x.ini`](presets/persia_rtx3050_6gb_mfg3x.ini) — RTX 3050 6GB flagship preset (`1920x1080`, DLSS Performance, Preset K, VRS OFF, Draw Scale `80%`, `frame_generation = 3x`).
-- [`presets/persia_nice_30fps_6gb.ini`](presets/persia_nice_30fps_6gb.ini) — 30 FPS Nice Quality preset (`1920x1080`, `frame_rate = 30`, `frame_generation = 2x`, DLSS Performance Preset K, `upscaler_sharpening = 0.18` RCAS, VRS OFF, Full texture detail).
+- [`presets/persia_nice_30fps_6gb.ini`](presets/persia_nice_30fps_6gb.ini) — 30 FPS Nice Quality preset (`1920x1080`, `frame_rate = 30`, `frame_generation = 2x`, DLSS Balanced `1120x624` Preset K, `upscaler_sharpening = 0.16` RCAS, VRS OFF, Reflex 2 OFF, `directional_screen_space_shadow_quality = 1`).
+- [`presets/persia_maxfps_6gb.ini`](presets/persia_maxfps_6gb.ini) — Max FPS 6 GB preset (`1920x1080`, `frame_rate = 30`, `frame_generation = 2x`, DLSS Performance `960x544` Preset K, `upscaler_sharpening = 0.18` RCAS, VRS OFF, Reflex 2 OFF).
 - [`presets/persia_rtx3050_6gb_native.ini`](presets/persia_rtx3050_6gb_native.ini) — Native preset (`frame_generation = off`) for native runs or AMD/GTX GPUs.
 
 ---

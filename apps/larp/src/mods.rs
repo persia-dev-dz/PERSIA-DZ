@@ -236,6 +236,8 @@ pub fn load_mods() {
             eprintln!("Mod {name}: left to {host_file}, which loads the .asi files beside it.");
         }
     });
+    // Catch any `.asi` loaded synchronously inside a plugin host's DllMain (e.g. ViceHook -> Kerosene.asi).
+    larp_hle::mod_hotkeys::install_all_loaded_mods();
 }
 
 #[cfg(test)]

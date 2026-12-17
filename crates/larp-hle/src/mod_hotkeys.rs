@@ -25,9 +25,16 @@ pub const VK_UP: u16 = 0x26;
 pub const VK_RIGHT: u16 = 0x27;
 pub const VK_DOWN: u16 = 0x28;
 pub const VK_SNAPSHOT: u16 = 0x2C;
+pub const VK_INSERT: u16 = 0x2D;
+pub const VK_DELETE: u16 = 0x2E;
+pub const VK_X: u16 = b'X' as u16;
+pub const VK_Z: u16 = b'Z' as u16;
 pub const VK_MULTIPLY: u16 = 0x6A;
 pub const VK_ADD: u16 = 0x6B;
 pub const VK_SUBTRACT: u16 = 0x6D;
+pub const VK_F1: u16 = 0x70;
+pub const VK_F2: u16 = 0x71;
+pub const VK_F3: u16 = 0x72;
 pub const VK_F4: u16 = 0x73;
 pub const VK_F5: u16 = 0x74;
 pub const VK_F6: u16 = 0x75;
@@ -36,6 +43,7 @@ pub const VK_F8: u16 = 0x77;
 pub const VK_F9: u16 = 0x78;
 pub const VK_F10: u16 = 0x79;
 pub const VK_F11: u16 = 0x7A;
+pub const VK_F12: u16 = 0x7B;
 pub const VK_LMENU: u16 = 0xA4;
 pub const VK_RMENU: u16 = 0xA5;
 pub const VK_OEM_PLUS: u16 = 0xBB;
@@ -76,17 +84,15 @@ pub const fn is_mod_guarded_vkey(vk: u16) -> bool {
             | VK_UP
             | VK_RIGHT
             | VK_DOWN
+            | VK_INSERT
+            | VK_DELETE
+            | VK_X
+            | VK_Z
             | 0x60..=0x69
             | VK_MULTIPLY
             | VK_ADD
             | VK_SUBTRACT
-            | VK_F5
-            | VK_F6
-            | VK_F7
-            | VK_F8
-            | VK_F9
-            | VK_F10
-            | VK_F11
+            | VK_F1..=VK_F12
             | VK_OEM_PLUS
             | VK_OEM_MINUS
     )
@@ -128,17 +134,15 @@ pub const fn decide_port_hotkey_allowed(vk: u8, alt_down: bool) -> bool {
             | VK_UP
             | VK_RIGHT
             | VK_DOWN
+            | VK_INSERT
+            | VK_DELETE
+            | VK_X
+            | VK_Z
+            | 0x60..=0x69
             | VK_MULTIPLY
             | VK_ADD
             | VK_SUBTRACT
-            | VK_F4
-            | VK_F5
-            | VK_F6
-            | VK_F7
-            | VK_F8
-            | VK_F9
-            | VK_F10
-            | VK_F11
+            | VK_F1..=VK_F12
             | VK_OEM_PLUS
             | VK_OEM_MINUS
     )
@@ -183,14 +187,32 @@ mod imp {
         GetModuleFileNameW, LoadLibraryA, LoadLibraryExA, LoadLibraryExW, LoadLibraryW,
     };
     use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
     use windows_sys::Win32::UI::Input::{GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTHEADER, RID_INPUT, RIM_TYPEKEYBOARD};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, GetKeyState, GetKeyboardState,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcA, CallWindowProcW, GWLP_WNDPROC, SetWindowLongPtrA, SetWindowLongPtrW,
-        WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDPROC,
+        CallNextHookEx, CallWindowProcA, CallWindowProcW, GWLP_WNDPROC, HHOOK, HOOKPROC,
+        KBDLLHOOKSTRUCT, MSG, PeekMessageA, PeekMessageW, SetWindowLongPtrA, SetWindowLongPtrW,
+        SetWindowsHookExA, SetWindowsHookExW, WH_KEYBOARD, WH_KEYBOARD_LL, WM_CHAR, WM_KEYDOWN,
+        WM_KEYUP, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDPROC,
     };
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetProcAddress(module: *mut c_void, proc_name: *const i8) -> *mut c_void;
+        fn K32EnumProcessModules(
+            process: *mut c_void,
+            modules: *mut *mut c_void,
+            cb: u32,
+            needed: *mut u32,
+        ) -> i32;
+    }
+
+    static HOOKED_MODULES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+    static MOD_KB_HOOK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static MOD_KB_LL_HOOK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
     #[derive(Clone, Copy)]
     struct SubclassEntry {
@@ -432,6 +454,172 @@ mod imp {
         handle
     }
 
+    fn filter_mod_peeked_msg(msg: *mut MSG) {
+        if msg.is_null() {
+            return;
+        }
+        // SAFETY: valid initialized MSG populated by PeekMessage*.
+        let m = unsafe { &mut *msg };
+        let vk = u16::try_from(m.wParam & 0xFFFF).unwrap_or(0);
+        let alt_down = ((m.lParam & (1 << 29)) != 0) || host_alt_down();
+        match m.message {
+            WM_KEYDOWN | WM_KEYUP | WM_CHAR => {
+                if vk == VK_F4 || (is_mod_guarded_vkey(vk) && !alt_down) {
+                    m.wParam = 0;
+                }
+            }
+            WM_SYSKEYDOWN | WM_SYSKEYUP | WM_SYSCHAR => {
+                if is_os_reserved_alt_combo(vk) {
+                    m.wParam = 0;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    extern "system" fn mod_peek_message_w(
+        lp_msg: *mut MSG,
+        hwnd: HWND,
+        filter_min: u32,
+        filter_max: u32,
+        remove_msg: u32,
+    ) -> i32 {
+        // SAFETY: forwarded to Win32 PeekMessageW.
+        let ok = unsafe { PeekMessageW(lp_msg, hwnd, filter_min, filter_max, remove_msg) };
+        if ok != 0 {
+            filter_mod_peeked_msg(lp_msg);
+        }
+        ok
+    }
+
+    extern "system" fn mod_peek_message_a(
+        lp_msg: *mut MSG,
+        hwnd: HWND,
+        filter_min: u32,
+        filter_max: u32,
+        remove_msg: u32,
+    ) -> i32 {
+        // SAFETY: forwarded to Win32 PeekMessageA.
+        let ok = unsafe { PeekMessageA(lp_msg, hwnd, filter_min, filter_max, remove_msg) };
+        if ok != 0 {
+            filter_mod_peeked_msg(lp_msg);
+        }
+        ok
+    }
+
+    extern "system" fn filtered_mod_kb_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        let target = MOD_KB_HOOK.load(Ordering::Acquire);
+        if code >= 0 {
+            let vk = u16::try_from(wparam & 0xFFFF).unwrap_or(0);
+            let alt_down = ((lparam & (1 << 29)) != 0) || host_alt_down();
+            if vk == VK_F4 || is_os_reserved_alt_combo(vk) && alt_down || (is_mod_guarded_vkey(vk) && !alt_down) {
+                // SAFETY: bypass mod hook for bare or OS-reserved keys.
+                return unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) };
+            }
+        }
+        if target != 0 {
+            // SAFETY: saved original HOOKPROC pointer.
+            let cb: unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT =
+                unsafe { std::mem::transmute(target) };
+            unsafe { cb(code, wparam, lparam) }
+        } else {
+            // SAFETY: fallback to next hook in chain.
+            unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) }
+        }
+    }
+
+    extern "system" fn filtered_mod_kb_ll_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        let target = MOD_KB_LL_HOOK.load(Ordering::Acquire);
+        if code >= 0 && lparam != 0 {
+            // SAFETY: for WH_KEYBOARD_LL, lparam points to KBDLLHOOKSTRUCT when code >= 0.
+            let kb = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
+            let vk = u16::try_from(kb.vkCode).unwrap_or(0);
+            let alt_down = ((kb.flags & 0x20) != 0) || host_alt_down();
+            if vk == VK_F4 || (is_os_reserved_alt_combo(vk) && alt_down) || (is_mod_guarded_vkey(vk) && !alt_down) {
+                // SAFETY: bypass mod hook for bare or OS-reserved keys.
+                return unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) };
+            }
+        }
+        if target != 0 {
+            // SAFETY: saved original low-level HOOKPROC pointer.
+            let cb: unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT =
+                unsafe { std::mem::transmute(target) };
+            unsafe { cb(code, wparam, lparam) }
+        } else {
+            // SAFETY: fallback to next hook in chain.
+            unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) }
+        }
+    }
+
+    extern "system" fn mod_set_windows_hook_ex_w(
+        id_hook: i32,
+        lpfn: HOOKPROC,
+        hmod: *mut c_void,
+        thread_id: u32,
+    ) -> HHOOK {
+        let hooked = match (id_hook, lpfn) {
+            (WH_KEYBOARD, Some(cb)) => {
+                MOD_KB_HOOK.store(cb as *const () as usize, Ordering::Release);
+                Some(filtered_mod_kb_hook as unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT)
+            }
+            (WH_KEYBOARD_LL, Some(cb)) => {
+                MOD_KB_LL_HOOK.store(cb as *const () as usize, Ordering::Release);
+                Some(filtered_mod_kb_ll_hook as unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT)
+            }
+            _ => lpfn,
+        };
+        // SAFETY: forwarded to Win32 SetWindowsHookExW with filtering trampoline.
+        unsafe { SetWindowsHookExW(id_hook, hooked, hmod, thread_id) }
+    }
+
+    extern "system" fn mod_set_windows_hook_ex_a(
+        id_hook: i32,
+        lpfn: HOOKPROC,
+        hmod: *mut c_void,
+        thread_id: u32,
+    ) -> HHOOK {
+        let hooked = match (id_hook, lpfn) {
+            (WH_KEYBOARD, Some(cb)) => {
+                MOD_KB_HOOK.store(cb as *const () as usize, Ordering::Release);
+                Some(filtered_mod_kb_hook as unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT)
+            }
+            (WH_KEYBOARD_LL, Some(cb)) => {
+                MOD_KB_LL_HOOK.store(cb as *const () as usize, Ordering::Release);
+                Some(filtered_mod_kb_ll_hook as unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT)
+            }
+            _ => lpfn,
+        };
+        // SAFETY: forwarded to Win32 SetWindowsHookExA with filtering trampoline.
+        unsafe { SetWindowsHookExA(id_hook, hooked, hmod, thread_id) }
+    }
+
+    extern "system" fn mod_get_proc_address(module: *mut c_void, proc_name: *const i8) -> *mut c_void {
+        // SAFETY: forwarded to kernel32 GetProcAddress; ordinal lookups have high word == 0.
+        let raw = unsafe { GetProcAddress(module, proc_name) };
+        if raw.is_null() || (proc_name as usize) < 0x10000 {
+            return raw;
+        }
+        // SAFETY: non-ordinal proc_name is a NUL-terminated C string.
+        let name = unsafe { CStr::from_ptr(proc_name).to_bytes() };
+        match name {
+            b"GetAsyncKeyState" => mod_get_async_key_state as *const () as *mut c_void,
+            b"GetKeyState" => mod_get_key_state as *const () as *mut c_void,
+            b"GetKeyboardState" => mod_get_keyboard_state as *const () as *mut c_void,
+            b"GetRawInputData" => mod_get_raw_input_data as *const () as *mut c_void,
+            b"SetWindowLongPtrW" => mod_set_window_long_ptr_w as *const () as *mut c_void,
+            b"SetWindowLongPtrA" => mod_set_window_long_ptr_a as *const () as *mut c_void,
+            b"PeekMessageW" => mod_peek_message_w as *const () as *mut c_void,
+            b"PeekMessageA" => mod_peek_message_a as *const () as *mut c_void,
+            b"SetWindowsHookExW" => mod_set_windows_hook_ex_w as *const () as *mut c_void,
+            b"SetWindowsHookExA" => mod_set_windows_hook_ex_a as *const () as *mut c_void,
+            b"LoadLibraryW" => mod_load_library_w as *const () as *mut c_void,
+            b"LoadLibraryA" => mod_load_library_a as *const () as *mut c_void,
+            b"LoadLibraryExW" => mod_load_library_ex_w as *const () as *mut c_void,
+            b"LoadLibraryExA" => mod_load_library_ex_a as *const () as *mut c_void,
+            _ => raw,
+        }
+    }
+
     #[repr(C)]
     #[derive(Clone, Copy)]
     struct ImportDescriptor {
@@ -459,6 +647,13 @@ mod imp {
     pub fn install_for_module(module: *mut c_void, path: &Path) {
         if module.is_null() {
             return;
+        }
+        {
+            let mut hooked = HOOKED_MODULES.lock().unwrap_or_else(|e| e.into_inner());
+            if hooked.contains(&(module as usize)) {
+                return;
+            }
+            hooked.push(module as usize);
         }
         let base = module.cast::<u8>();
         // SAFETY: parsing PE64 headers of a loaded module mapped in this process.
@@ -554,10 +749,19 @@ mod imp {
                             b"SetWindowLongPtrA" => {
                                 Some(mod_set_window_long_ptr_a as *const () as usize)
                             }
+                            b"PeekMessageW" => Some(mod_peek_message_w as *const () as usize),
+                            b"PeekMessageA" => Some(mod_peek_message_a as *const () as usize),
+                            b"SetWindowsHookExW" => {
+                                Some(mod_set_windows_hook_ex_w as *const () as usize)
+                            }
+                            b"SetWindowsHookExA" => {
+                                Some(mod_set_windows_hook_ex_a as *const () as usize)
+                            }
                             _ => None,
                         }
                     } else {
                         match fn_name {
+                            b"GetProcAddress" => Some(mod_get_proc_address as *const () as usize),
                             b"LoadLibraryW" => Some(mod_load_library_w as *const () as usize),
                             b"LoadLibraryA" => Some(mod_load_library_a as *const () as usize),
                             b"LoadLibraryExW" => Some(mod_load_library_ex_w as *const () as usize),
@@ -600,6 +804,38 @@ mod imp {
             }
         }
     }
+
+    /// Scans all loaded process modules (catching `.asi` plugins loaded inside `DllMain` or
+    /// worker threads of `ViceHook.dll`, such as `Kerosene.asi`) and installs IAT hooks.
+    pub fn install_all_loaded_mods() {
+        let mut modules = [null_mut::<c_void>(); 512];
+        let mut needed = 0u32;
+        // SAFETY: querying loaded module handles of the current process.
+        let ok = unsafe {
+            K32EnumProcessModules(
+                GetCurrentProcess(),
+                modules.as_mut_ptr(),
+                std::mem::size_of_val(&modules) as u32,
+                &mut needed,
+            )
+        };
+        if ok == 0 {
+            return;
+        }
+        let count = ((needed as usize) / std::mem::size_of::<*mut c_void>()).min(modules.len());
+        for &handle in &modules[..count] {
+            hook_if_mod_handle(handle);
+        }
+    }
+
+    pub fn refresh_if_needed() {
+        static TICKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let tick = TICKS.fetch_add(1, Ordering::Relaxed);
+        // Scan during initial polls and periodically (~1 Hz) for delayed ASI loads.
+        if tick <= 10 || tick % 120 == 0 {
+            install_all_loaded_mods();
+        }
+    }
 }
 
 /// Installs Win32 keyboard/hotkey isolation (`Alt + <key>`) on a loaded mod module's IAT.
@@ -610,6 +846,19 @@ pub fn install_for_module(module: *mut std::ffi::c_void, path: &Path) {
     let _ = (module, path);
 }
 
+/// Scans all loaded modules in the process so mods/ASIs loaded inside another DLL's
+/// `DllMain` or worker thread (e.g. `Kerosene.asi` under `ViceHook.dll`) get IAT-hooked too.
+pub fn install_all_loaded_mods() {
+    #[cfg(windows)]
+    imp::install_all_loaded_mods();
+}
+
+/// Throttled scan for dynamically/delayed loaded mod plugins during input polling.
+pub fn refresh_if_needed() {
+    #[cfg(windows)]
+    imp::refresh_if_needed();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -617,7 +866,23 @@ mod tests {
     #[test]
     fn mod_hotkeys_require_alt_and_never_accept_f4() {
         for vk in [
+            VK_F1,
+            VK_F2,
+            VK_F3,
+            VK_F5,
+            VK_F6,
             VK_F7,
+            VK_F8,
+            VK_F9,
+            VK_F10,
+            VK_F11,
+            VK_F12,
+            VK_INSERT,
+            VK_DELETE,
+            VK_HOME,
+            VK_END,
+            VK_PRIOR,
+            VK_NEXT,
             VK_UP,
             VK_DOWN,
             VK_LEFT,
@@ -626,8 +891,10 @@ mod tests {
             VK_BACK,
             VK_OEM_MINUS,
             VK_SUBTRACT,
+            VK_Z,
+            VK_X,
         ] {
-            // Bare presses must be suppressed for mods.
+            // Bare presses (including bare F9 / Z / X) must be suppressed for mods.
             assert_eq!(decide_mod_key_state(vk, -32768, false), 0, "vk {vk:#x}");
             // Alt-held presses must pass through to mods.
             assert_eq!(decide_mod_key_state(vk, -32768, true), -32768, "vk {vk:#x}");
@@ -654,10 +921,15 @@ mod tests {
         for vk in [
             VK_F9 as u8,
             VK_F10 as u8,
+            VK_F12 as u8,
             VK_F7 as u8,
             VK_F5 as u8,
             VK_F6 as u8,
             VK_F8 as u8,
+            VK_INSERT as u8,
+            VK_DELETE as u8,
+            VK_Z as u8,
+            VK_X as u8,
             VK_UP as u8,
             VK_DOWN as u8,
             VK_RETURN as u8,

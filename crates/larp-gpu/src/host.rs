@@ -453,46 +453,60 @@ struct CopySpan {
 /// immutable staging memory and destinations are separate, non-aliasing
 /// buffers. The resulting copies write disjoint ranges in destination order.
 fn copy_spans(places: impl ExactSizeIterator<Item = (usize, u64, u64)>) -> Vec<CopySpan> {
-    let mut starts = Vec::with_capacity(places.len());
-    starts.extend(places.enumerate().filter_map(|(index, (buffer, at, len))| {
-        (len != 0).then_some((buffer, at, index, at + len))
-    }));
-    starts.sort_unstable();
-    let mut spans: Vec<CopySpan> = Vec::with_capacity(starts.len());
-    let mut active = std::collections::BinaryHeap::new();
-    for buffer in starts.chunk_by(|a, b| a.0 == b.0) {
-        let mut next = buffer.iter().peekable();
-        let mut at = buffer[0].1;
-        loop {
-            while let Some(&&(_, from, index, end)) = next.peek() {
-                if from > at {
-                    break;
-                }
-                active.push((index, end));
-                next.next();
-            }
-            while active.peek().is_some_and(|&(_, end)| end <= at) {
-                active.pop();
-            }
-            let chosen = active.peek().copied();
-            let boundary = next.peek().map(|s| s.1);
-            let Some((copy, end)) = chosen else {
-                let Some(from) = boundary else { break };
-                at = from;
-                continue;
-            };
-            let to = boundary.map_or(end, |from| from.min(end));
-            if let Some(last) = spans.last_mut()
-                && last.copy == copy && last.to == at
-            {
-                last.to = to;
-            } else {
-                spans.push(CopySpan { copy, from: at, to });
-            }
-            at = to;
-        }
+    std::thread_local! {
+        static STARTS: std::cell::RefCell<Vec<(usize, u64, usize, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
+        static ACTIVE: std::cell::RefCell<std::collections::BinaryHeap<(usize, u64)>> =
+            std::cell::RefCell::new(std::collections::BinaryHeap::new());
     }
-    spans
+    STARTS.with(|starts_cell| {
+        ACTIVE.with(|active_cell| {
+            let mut starts = starts_cell.borrow_mut();
+            starts.clear();
+            starts.reserve(places.len());
+            starts.extend(places.enumerate().filter_map(|(index, (buffer, at, len))| {
+                (len != 0).then_some((buffer, at, index, at + len))
+            }));
+            starts.sort_unstable();
+            let mut spans: Vec<CopySpan> = Vec::with_capacity(starts.len());
+            let mut active = active_cell.borrow_mut();
+            active.clear();
+            for buffer in starts.chunk_by(|a, b| a.0 == b.0) {
+                active.clear();
+                let mut next = buffer.iter().peekable();
+                let mut at = buffer[0].1;
+                loop {
+                    while let Some(&&(_, from, index, end)) = next.peek() {
+                        if from > at {
+                            break;
+                        }
+                        active.push((index, end));
+                        next.next();
+                    }
+                    while active.peek().is_some_and(|&(_, end)| end <= at) {
+                        active.pop();
+                    }
+                    let chosen = active.peek().copied();
+                    let boundary = next.peek().map(|s| s.1);
+                    let Some((copy, end)) = chosen else {
+                        let Some(from) = boundary else { break };
+                        at = from;
+                        continue;
+                    };
+                    let to = boundary.map_or(end, |from| from.min(end));
+                    if let Some(last) = spans.last_mut()
+                        && last.copy == copy
+                        && last.to == at
+                    {
+                        last.to = to;
+                    } else {
+                        spans.push(CopySpan { copy, from: at, to });
+                    }
+                    at = to;
+                }
+            }
+            spans
+        })
+    })
 }
 
 #[cfg(test)]
@@ -11964,6 +11978,20 @@ impl Host {
             sendprep::sent(&sent, runs.len());
             working(was_working);
             return Some((submitted, sent));
+        }
+        // Arm full-frame GPU timestamp on the first synchronous title Graphics batch as well.
+        if !own
+            && queue == crate::queues::GRAPHICS
+            && !lists.is_empty()
+            && let Some(start_cmd) = crate::frame_pacer::take_graphics_frame_start_list()
+        {
+            lists.insert(0, Some(start_cmd));
+            #[cfg(feature = "diagnostics")]
+            if let Some(firsts) = &mut firsts {
+                for first in firsts.iter_mut().skip(1) {
+                    *first += 1;
+                }
+            }
         }
         // Diagnostics: each list on its own, timed (`LARP_GPU_TIMING`).
         #[cfg(feature = "diagnostics")]

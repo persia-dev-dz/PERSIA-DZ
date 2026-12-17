@@ -457,6 +457,17 @@ pub(crate) fn record_graphics_frame_end(cmd_list: &ID3D12GraphicsCommandList) ->
     guard.as_mut()?.record_end(cmd_list)
 }
 
+/// `dlssfg::Presenting::run` shares one command-list helper between Streamline HUDless
+/// copies (before `Host::present`) and native/FSR/XeSS side presents. Only the final `Kept`
+/// side present should close the full-frame GPU timer; HUDless copies and intermediate
+/// generated frames leave `Host::present` (or `Kept`) to end the timer.
+pub(crate) const fn should_end_dlssfg_side_timer(
+    is_kept_frame: bool,
+    is_streamline_hudless_copy: bool,
+) -> bool {
+    !is_streamline_hudless_copy && is_kept_frame
+}
+
 /// Associates a resolved timestamp slot with the fence signal immediately following its submission.
 pub(crate) fn finish_graphics_frame_submit(slot_idx: Option<usize>, fence: &ID3D12Fence, value: u64) {
     let Some(slot_idx) = slot_idx else { return };
@@ -554,5 +565,13 @@ mod tests {
     #[test]
     fn timer_period_guard_enters_and_drops_cleanly() {
         let _guard = TimerPeriodGuard::enter(1);
+    }
+
+    #[test]
+    fn dlssfg_side_timer_only_ends_on_non_streamline_kept_present() {
+        assert!(!should_end_dlssfg_side_timer(true, true));
+        assert!(!should_end_dlssfg_side_timer(false, true));
+        assert!(!should_end_dlssfg_side_timer(false, false));
+        assert!(should_end_dlssfg_side_timer(true, false));
     }
 }

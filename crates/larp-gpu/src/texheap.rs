@@ -99,6 +99,7 @@ fn allocator_flags() -> u32 {
 // below 10 GiB while streaming (#871), even with ample room at startup.
 const BLOCK: u64 = 64 << 20;
 const BLOCK_COMPACT: u64 = 32 << 20;
+const PERSIA_BLOCK_COMPACT: u64 = 16 << 20;
 const BLOCK_STREAMING: u64 = 128 << 20;
 
 fn parse_persia_pool_32mb(raw: Option<&str>, persia_active: bool) -> bool {
@@ -131,7 +132,7 @@ fn select_block_size_with_pool(
         return mb << 20;
     }
     if pool_32mb {
-        return BLOCK_COMPACT;
+        return PERSIA_BLOCK_COMPACT;
     }
     match figures {
         Some(f) if f.budget < 10 << 30 || f.target().saturating_sub(f.used) < 4 << 30 => {
@@ -600,7 +601,7 @@ mod tests {
         assert!(!super::parse_persia_pool_32mb(None, false));
         assert!(super::parse_persia_pool_32mb(None, true));
         assert!(!super::parse_persia_pool_32mb(Some("0"), true));
-        assert_eq!(super::select_block_size_with_pool(None, roomy, true), BLOCK_COMPACT);
+        assert_eq!(super::select_block_size_with_pool(None, roomy, true), super::PERSIA_BLOCK_COMPACT);
         assert_eq!(super::select_block_size_with_pool(Some("64"), roomy, true), 64 << 20);
     }
 }

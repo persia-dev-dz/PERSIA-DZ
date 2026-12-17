@@ -1833,6 +1833,9 @@ impl FrameWarpEngine {
         {
             return false;
         }
+        if let Some(ref tex) = out {
+            crate::hostmem::committed(crate::hostmem::Pool::FrameGen, &heap, tex);
+        }
         self.output = out;
         self.out_size = size;
         self.out_fmt = fmt;

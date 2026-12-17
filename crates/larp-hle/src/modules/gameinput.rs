@@ -1793,6 +1793,7 @@ impl Hub {
             }
         }
         stats::host_pads(&pads, now());
+        crate::mod_hotkeys::refresh_if_needed();
         // Strip mod-owned Alt+<key> chords from GameInput keyboard polls so they do
         // not trigger port hotkeys or game actions alongside Kerosene/ASI menus.
         let alt_down = crate::mod_hotkeys::host_alt_down();

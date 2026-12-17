@@ -332,8 +332,8 @@ fn persia_copy_ring_enabled() -> bool {
     parse_persia_copy_ring(raw.as_deref(), crate::profile::is_persia())
 }
 
-const PERSIA_COPIES_NORMAL_CAP: u64 = 256 << 20;
-const PERSIA_COPIES_PRESSURE_CAP: u64 = 128 << 20;
+const PERSIA_COPIES_NORMAL_CAP: u64 = 192 << 20;
+const PERSIA_COPIES_PRESSURE_CAP: u64 = 96 << 20;
 
 pub(crate) fn persia_copies_limit() -> u64 {
     persia_copies_limit_for(
