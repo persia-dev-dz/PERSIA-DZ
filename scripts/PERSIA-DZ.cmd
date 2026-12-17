@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
 chcp 65001 >nul 2>&1
-title PERSIA DZ v1.0 - MADE BY VENOM
+title PERSIA DZ v1.5 - MADE BY VENOM
 mode con: cols=86 lines=38
 
 :: === ENABLE ANSI COLORS ===
@@ -81,26 +81,20 @@ echo                       %BG_CYN%  SELECT LAUNCH MODE  %RST%
 echo.
 echo       %CYN%[ 1 ]%RST%  %BOLD%%WHT%LAUNCH  -  XBOX SERIES S%RST%       %GRY%(Best FPS / 6GB-8GB GPUs)%RST%
 echo       %BLU%[ 2 ]%RST%  %BOLD%%WHT%LAUNCH  -  XBOX SERIES X%RST%       %GRY%(Higher Graphics / 8GB+ GPUs)%RST%
-echo       %GLD%[ 3 ]%RST%  %BOLD%%GLD%PRESET PERSIA 30 FPS NICE%RST%    %GRY%(Balanced 1120x624 + 2x FG + Preset K)%RST%
-echo       %GLD%[ 4 ]%RST%  %BOLD%%WHT%PRESET PERSIA MAX FPS%RST%        %GRY%(Perf 960x544 + 2x FG + Max Headroom)%RST%
-echo       %GRN%[ 5 ]%RST%  %BOLD%%WHT%LAUNCH  -  NO-MODS BASELINE%RST%    %GRY%(Clean Series S + LARP_NO_MODS=1)%RST%
 echo.
 echo   %GRY%------------------------------------------------------------------------------%RST%
 echo       %CYN%[ P ]%RST%  %BOLD%%CYN%PRE-WARM SHADERS%RST%             %GRY%(Compile full pipeline cache before play)%RST%
-echo       %MAG%[ 6 ]%RST%  %BOLD%%MAG%CONFIGURE%RST%  %GRY%(GTA / Unlocker / Res 4K / GPU / Runtimes / INI / Cache)%RST%
+echo       %MAG%[ 3 ]%RST%  %BOLD%%MAG%CONFIGURE%RST%  %GRY%(GTA / Unlocker / Mods / Res 4K / GPU / Runtimes / INI / Cache)%RST%
 echo       %RED%[ 0 ]%RST%  %WHT%EXIT%RST%
 echo   %GRY%------------------------------------------------------------------------------%RST%
 echo.
 set "CH="
-set /p "CH=  %CYN%PERSIA >%RST% Choose [0-6 / P]: "
+set /p "CH=  %CYN%PERSIA >%RST% Choose [0-3 / P]: "
 
 if "!CH!"=="1" goto LAUNCH_SERIES_S
 if "!CH!"=="2" goto LAUNCH_SERIES_X
-if "!CH!"=="3" goto LAUNCH_PERSIA_3050
-if "!CH!"=="4" goto LAUNCH_PERSIA_MAXFPS
-if "!CH!"=="5" goto LAUNCH_NO_MODS
 if /i "!CH!"=="P" (call :PREWARM_SHADERS & goto MAIN_MENU)
-if "!CH!"=="6" goto CONFIG_MENU
+if "!CH!"=="3" goto CONFIG_MENU
 if "!CH!"=="0" goto END
 goto MAIN_MENU
 
@@ -122,12 +116,13 @@ echo   %MAG%^|%RST%  %GLD%[ 5 ]%RST%  %BOLD%%WHT%RUNTIME OPTIONS%RST%     : %GRN
 echo   %MAG%^|%RST%  %GLD%[ 6 ]%RST%  %BOLD%%WHT%SETTINGS.INI EDITOR%RST% : %WHT%Edit graphics keys or open Notepad%RST%
 echo   %MAG%^|%RST%  %GLD%[ 7 ]%RST%  %BOLD%%WHT%RUNTIMES ^& HAGS%RST%     : %WHT%Download Core / NVIDIA (DLSS5/INT8/RR) / AMD / Intel%RST%
 echo   %MAG%^|%RST%  %GLD%[ 8 ]%RST%  %BOLD%%WHT%CLEAR SHADER CACHE%RST%  : %GRY%(Safe: keeps saves ^& settings.ini)%RST%
+echo   %MAG%^|%RST%  %GLD%[ 9 ]%RST%  %BOLD%%WHT%MODS (Alt+F7)%RST%       : %GRN%!MOD_MENU!%RST%   %GRY%(Toggle ON / OFF - Kerosene + ViceHook)%RST%
 echo   %MAG%+------------------------------------------------------------------------------+%RST%
 echo.
 echo       %GRY%[ 0 ]  BACK TO MAIN MENU%RST%
 echo.
 set "CF="
-set /p "CF=  %MAG%CONFIGURE >%RST% Choose [0-8]: "
+set /p "CF=  %MAG%CONFIGURE >%RST% Choose [0-9]: "
 
 if "!CF!"=="1" (call :CONFIG_GTA & goto CONFIG_MENU)
 if "!CF!"=="2" (
@@ -141,6 +136,11 @@ if "!CF!"=="5" (call :OPTIONS_MENU & goto CONFIG_MENU)
 if "!CF!"=="6" (call :SETTINGS_EDITOR & goto CONFIG_MENU)
 if "!CF!"=="7" (call :RUNTIMES_MENU & goto CONFIG_MENU)
 if "!CF!"=="8" (call :CLEAR_CACHE & goto CONFIG_MENU)
+if "!CF!"=="9" (
+    if /i "!MOD_MENU!"=="ON" (set "MOD_MENU=OFF") else (set "MOD_MENU=ON")
+    call :SAVE_CONFIG
+    goto CONFIG_MENU
+)
 if "!CF!"=="0" goto MAIN_MENU
 goto CONFIG_MENU
 
@@ -261,6 +261,8 @@ if /i "!GPU_VENDOR!"=="NVIDIA" (
     if "!DLSS_STAT!"=="[MISSING]" set "NEED_DL=1"
     if "!SL_STAT!"=="[MISSING]" set "NEED_DL=1"
     if "!MFG_STAT!"=="[MISSING]" set "NEED_DL=1"
+) else if /i "!GPU_VENDOR!"=="INTEL" (
+    if "!XESS_STAT!"=="[MISSING]" set "NEED_DL=1"
 ) else (
     if "!FSR_STAT!"=="[MISSING]" set "NEED_DL=1"
 )
@@ -269,7 +271,7 @@ if "!NEED_DL!"=="1" (
     set "ASK_DL="
     set /p "ASK_DL=  Required !GPU_VENDOR! runtime DLLs are missing. Download ^& verify now? [Y/N]: "
     if /i "!ASK_DL!"=="Y" (
-        if /i "!GPU_VENDOR!"=="NVIDIA" (call :DOWNLOAD_PACK NVIDIA_PACK) else (call :DOWNLOAD_PACK AMD_PACK)
+        if /i "!GPU_VENDOR!"=="NVIDIA" (call :DOWNLOAD_PACK NVIDIA_PACK) else if /i "!GPU_VENDOR!"=="INTEL" (call :DOWNLOAD_PACK INTEL_PACK) else (call :DOWNLOAD_PACK AMD_PACK)
     )
 )
 timeout /t 1 >nul 2>&1
@@ -392,12 +394,14 @@ echo   %CYN%^|%RST%  %GLD%[ 5 ]%RST%  texture_detail      : %WHT%!INI_TEX_DETAIL
 echo   %CYN%^|%RST%  %GLD%[ 6 ]%RST%  draw_scale          : %WHT%!INI_DRAW_SCALE!%RST%   %GRY%(70%% / 80%% / 90%% / 100%%)%RST%
 echo   %CYN%^|%RST%  %GLD%[ 7 ]%RST%  vrs_enabled         : %WHT%!INI_VRS!%RST%   %GRY%(off / on)%RST%
 echo   %CYN%^|%RST%  %GLD%[ 8 ]%RST%  upscaler_sharpening : %WHT%!INI_SHARP!%RST%   %GRY%(off / 0.1 / 0.2 / 0.3 / 0.5)%RST%
+echo   %CYN%^|%RST%  %GLD%[ 9 ]%RST%  neural_rendering    : %WHT%!INI_NR!%RST%   %GRY%(off / on - DLSS 5; RTX + drv 610.88+)%RST%
+echo   %CYN%^|%RST%  %GLD%[ A ]%RST%  neural_nr_scale     : %WHT%!INI_NR_SCALE!%RST%   %GRY%(100%% / 75%% / 50%% / 25%%)%RST%
 echo   %CYN%^|%RST%  %GLD%[ N ]%RST%  Open settings.ini in Notepad
 echo   %CYN%+------------------------------------------------------------------------------+%RST%
 echo       %GRY%[ 0 ]  BACK%RST%
 echo.
 set "ED="
-set /p "ED=  %CYN%INI >%RST% Choose [0-8 / N]: "
+set /p "ED=  %CYN%INI >%RST% Choose [0-9 / A / N]: "
 if "!ED!"=="0" exit /b 0
 if /i "!ED!"=="N" (
     if exist "!SETTINGS_INI!" (start "" notepad "!SETTINGS_INI!") else (echo   %RED%[WARN] settings.ini not created yet.%RST% & pause)
@@ -411,6 +415,8 @@ if "!ED!"=="5" call :EDIT_KEY picture texture_detail "full / 1 level down / 2 le
 if "!ED!"=="6" call :EDIT_KEY picture draw_scale "70%% / 80%% / 90%% / 100%%"
 if "!ED!"=="7" call :EDIT_KEY untested vrs_enabled "off / on"
 if "!ED!"=="8" call :EDIT_KEY picture upscaler_sharpening "off / 0.1 / 0.2 / 0.3 / 0.5 / 0.8 / 1"
+if "!ED!"=="9" call :EDIT_KEY picture neural_rendering "off / on"
+if /i "!ED!"=="A" call :EDIT_KEY picture neural_rendering_scale "100%% / 75%% / 50%% / 25%%"
 goto SETTINGS_EDITOR
 
 :EDIT_KEY
@@ -455,8 +461,8 @@ echo   %WHT%DOWNLOAD PACKS:%RST%
 echo     %CYN%[ 1 ]%RST% Core Pack              %GRY%(D3D12 Agility SDK + SDL3)%RST%
 echo     %GRN%[ 2 ]%RST% NVIDIA Essential Pack  %GRY%(Core + DLSS + Reflex 2 + Streamline + MFG)%RST%
 echo     %GRN%[ 3 ]%RST% NVIDIA DLSS Ray Recon  %GRY%(nvngx_dlssd.dll 310.9.16)%RST%
-echo     %GLD%[ 4 ]%RST% DLSS 5 Neural (RTX 50) %GRY%(NVIDIA-signed ~745 MB; enable in-game F10)%RST%
-echo     %GLD%[ 5 ]%RST% DLSS 5 Neural (20/30/40) %GRY%(openNR ~745 MB; enable in-game F10)%RST%
+echo     %GLD%[ 4 ]%RST% DLSS 5 Neural (RTX 50) %GRY%(NVIDIA-signed ~745 MB -^> dlss\; drv 610.88+)%RST%
+echo     %GLD%[ 5 ]%RST% DLSS 5 Neural (20/30/40) %GRY%(openNR ~745 MB -^> dlss-nr-compat\; drv 610.88+)%RST%
 echo     %GRN%[ 6 ]%RST% DLSS INT8 Accelerator  %GRY%(RTX 20/30 speedup -> dlss-int8\)%RST%
 echo     %RED%[ 7 ]%RST% AMD Pack               %GRY%(Core + FidelityFX 2.4.0)%RST%
 echo     %BLU%[ 8 ]%RST% Intel Pack             %GRY%(Core + XeSS 3.0.2)%RST%
@@ -518,46 +524,16 @@ pause
 exit /b 0
 
 :: ========================================================================
-:: 4 LAUNCH MODES
+:: LAUNCH MODES (SERIES S / SERIES X)
 :: ========================================================================
 :LAUNCH_SERIES_S
 set "LAUNCH_CONSOLE=series-s"
 set "LAUNCH_LABEL=XBOX SERIES S"
-set "IS_PERSIA_PRESET=0"
-set "PRESET_FILE="
-set "FORCE_NO_MODS=0"
 goto DO_LAUNCH
 
 :LAUNCH_SERIES_X
 set "LAUNCH_CONSOLE=series-x"
 set "LAUNCH_LABEL=XBOX SERIES X"
-set "IS_PERSIA_PRESET=0"
-set "PRESET_FILE="
-set "FORCE_NO_MODS=0"
-goto DO_LAUNCH
-
-:LAUNCH_PERSIA_3050
-set "LAUNCH_CONSOLE=series-s"
-set "LAUNCH_LABEL=PRESET PERSIA 30 FPS NICE (Balanced 1120x624 + 2x FG)"
-set "IS_PERSIA_PRESET=1"
-set "PRESET_FILE=presets\persia_nice_30fps_6gb.ini"
-set "FORCE_NO_MODS=0"
-goto DO_LAUNCH
-
-:LAUNCH_PERSIA_MAXFPS
-set "LAUNCH_CONSOLE=series-s"
-set "LAUNCH_LABEL=PRESET PERSIA MAX FPS (Perf 960x544 + 2x FG)"
-set "IS_PERSIA_PRESET=1"
-set "PRESET_FILE=presets\persia_maxfps_6gb.ini"
-set "FORCE_NO_MODS=0"
-goto DO_LAUNCH
-
-:LAUNCH_NO_MODS
-set "LAUNCH_CONSOLE=series-s"
-set "LAUNCH_LABEL=XBOX SERIES S - NO-MODS BASELINE (LARP_NO_MODS=1)"
-set "IS_PERSIA_PRESET=0"
-set "PRESET_FILE="
-set "FORCE_NO_MODS=1"
 goto DO_LAUNCH
 
 :PREWARM_SHADERS
@@ -627,21 +603,6 @@ set "EFF_PRESET=!DLSS_PRESET!"
 set "EFF_VRS=!VRS_MODE!"
 set "EFF_UNLOCKER=!MFG_UNLOCKER!"
 
-if "!IS_PERSIA_PRESET!"=="1" (
-    set "EFF_PROF=persia"
-    set "EFF_PRESET=K"
-    set "EFF_VRS=0"
-    if /i "!GPU_VENDOR!"=="NVIDIA" (
-        set "EFF_FG=2x"
-        set "EFF_UNLOCKER=ON"
-    ) else (
-        set "EFF_FG=off"
-        set "EFF_UNLOCKER=OFF"
-    )
-    call :FIND_SETTINGS_INI
-    call :APPLY_PRESET_INI
-)
-
 set "TEMP_FG_OFF=0"
 if /i not "!EFF_FG!"=="ini" if /i not "!EFF_FG!"=="off" if /i "!GPU_VENDOR!"=="NVIDIA" (
     call :PROBE_STATUS
@@ -701,7 +662,6 @@ set "LARP_FRAME_RATE="
 set "LARP_FRAME_WARP_WITH_FG="
 
 if /i "%MOD_MENU%"=="OFF" set "LARP_NO_MODS=1"
-if "%FORCE_NO_MODS%"=="1" set "LARP_NO_MODS=1"
 if /i not "%FPS_CAP%"=="ini" set "LARP_FRAME_RATE=%FPS_CAP%"
 if /i not "%REFLEX2_WARP%"=="ON" set "LARP_FRAME_WARP_WITH_FG=0"
 
@@ -730,7 +690,6 @@ if /i "%EFF_FG%"=="ini" (
     set "LARP_FRAME_GENERATION=off"
 ) else (
     set "LARP_FRAME_GENERATION=%EFF_FG%"
-    if "%IS_PERSIA_PRESET%"=="1" if /i "%GPU_VENDOR%"=="NVIDIA" set "LARP_FRAME_GENERATOR=dlss"
 )
 
 pushd "%APP_DIR%"
@@ -831,21 +790,6 @@ for /f "tokens=3" %%A in ('reg query "HKLM\SYSTEM\CurrentControlSet\Control\Grap
 )
 exit /b 0
 
-:APPLY_PRESET_INI
-call :FIND_SETTINGS_INI
-set "ACTIVE_PRESET=%PRESET_FILE%"
-if not defined ACTIVE_PRESET set "ACTIVE_PRESET=presets\persia_nice_30fps_6gb.ini"
-if exist "%APP_DIR%!ACTIVE_PRESET!" (
-    for %%I in ("!SETTINGS_INI!") do if not exist "%%~dpI" mkdir "%%~dpI" >nul 2>&1
-    if exist "!SETTINGS_INI!" copy /y "!SETTINGS_INI!" "!SETTINGS_INI!.bak" >nul 2>&1
-    copy /y "%APP_DIR%!ACTIVE_PRESET!" "!SETTINGS_INI!" >nul 2>&1
-    echo   %GRN%[OK] Applied !ACTIVE_PRESET! ^(backup: .bak^)%RST%
-) else (
-    call :RUN_PS APPLY_GPU "!SETTINGS_INI!" "NVIDIA|dlss|balanced|2x"
-)
-timeout /t 1 >nul 2>&1
-exit /b 0
-
 :RUN_PS
 setlocal DisableDelayedExpansion
 set "PERSIA_SCRIPT=%~f0"
@@ -867,6 +811,8 @@ if /i "%PERSIA_ACTION%"=="SHOW_INI" (
         set "INI_DRAW_SCALE=%INI_DRAW_SCALE%"
         set "INI_VRS=%INI_VRS%"
         set "INI_SHARP=%INI_SHARP%"
+        set "INI_NR=%INI_NR%"
+        set "INI_NR_SCALE=%INI_NR_SCALE%"
     )
     exit /b 0
 )
@@ -893,7 +839,7 @@ function Read-IniLines([string]$path) {
     if (Test-Path -LiteralPath $path) {
         foreach ($line in [IO.File]::ReadAllLines($path, [Text.UTF8Encoding]::new($false))) { $list.Add($line) }
     } else {
-        foreach ($line in @('; PERSIA DZ v1.0 settings.ini', '', '[picture]', '', '[untested]', '')) { $list.Add($line) }
+        foreach ($line in @('; PERSIA DZ v1.5 settings.ini', '', '[picture]', '', '[untested]', '')) { $list.Add($line) }
     }
     return ,$list
 }
@@ -952,6 +898,8 @@ if ($action -eq 'SHOW_INI') {
     Write-Output ('INI_DRAW_SCALE=' + (& $g 'draw_scale' 'default'))
     Write-Output ('INI_VRS=' + (& $g 'vrs_enabled' 'default'))
     Write-Output ('INI_SHARP=' + (& $g 'upscaler_sharpening' 'default'))
+    Write-Output ('INI_NR=' + (& $g 'neural_rendering' 'default'))
+    Write-Output ('INI_NR_SCALE=' + (& $g 'neural_rendering_scale' 'default'))
     exit 0
 }
 
