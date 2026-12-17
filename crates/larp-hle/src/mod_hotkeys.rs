@@ -148,6 +148,33 @@ pub const fn decide_port_hotkey_allowed(vk: u8, alt_down: bool) -> bool {
     )
 }
 
+/// Pure decision gate for ViceHook `KeyboardHandler` callbacks:
+/// `(key, repeats, scanCode, isExtended, isWithAlt, wasDownBefore, isUpNow)`.
+///
+/// - Never forwards `VK_F4` or Windows OS `Alt+Tab`/`Alt+Esc`/`Alt+Space`/`Alt+PrtSc`.
+/// - Requires `Alt` (`isWithAlt` or live OS `Alt` state) on key-down / repeat events for
+///   all guarded mod keys (`F1..=F12`, arrows, Enter, Backspace, Numpad, Insert..PgDn, X/Z, +/-).
+/// - Tracks whether a guarded key was pressed while `Alt` was down (`pressed_with_alt`)
+///   so its corresponding key-up release still reaches the mod if the user lifts `Alt` first,
+///   without ever leaking bare presses or key-ups.
+pub const fn should_forward_vicehook_key(
+    vk: u16,
+    alt_down: bool,
+    is_up_now: bool,
+    pressed_with_alt: bool,
+) -> bool {
+    if vk == VK_F4 || (is_os_reserved_alt_combo(vk) && alt_down) {
+        return false;
+    }
+    if is_mod_guarded_vkey(vk) {
+        if is_up_now {
+            return alt_down || pressed_with_alt;
+        }
+        return alt_down;
+    }
+    true
+}
+
 /// Returns `true` if `Alt+Enter` should toggle DXGI borderless fullscreen (disabled while
 /// mods are loaded so `Alt+Enter` cleanly acts as mod-menu Confirm).
 pub const fn should_allow_borderless_alt_enter(mods_active: bool) -> bool {
@@ -193,15 +220,16 @@ mod imp {
         GetAsyncKeyState, GetKeyState, GetKeyboardState,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, CallWindowProcA, CallWindowProcW, GWLP_WNDPROC, HHOOK, HOOKPROC,
-        KBDLLHOOKSTRUCT, MSG, PeekMessageA, PeekMessageW, SetWindowLongPtrA, SetWindowLongPtrW,
-        SetWindowsHookExA, SetWindowsHookExW, WH_KEYBOARD, WH_KEYBOARD_LL, WM_CHAR, WM_KEYDOWN,
-        WM_KEYUP, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDPROC,
+        CallNextHookEx, CallWindowProcA, CallWindowProcW, GWLP_WNDPROC, GetMessageA, GetMessageW,
+        HHOOK, HOOKPROC, KBDLLHOOKSTRUCT, MSG, PeekMessageA, PeekMessageW, SetWindowLongPtrA,
+        SetWindowLongPtrW, SetWindowsHookExA, SetWindowsHookExW, WH_KEYBOARD, WH_KEYBOARD_LL,
+        WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDPROC,
     };
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetProcAddress(module: *mut c_void, proc_name: *const i8) -> *mut c_void;
+        fn GetModuleHandleW(module_name: *const u16) -> *mut c_void;
         fn K32EnumProcessModules(
             process: *mut c_void,
             modules: *mut *mut c_void,
@@ -209,6 +237,22 @@ mod imp {
             needed: *mut u32,
         ) -> i32;
     }
+
+    type ViceHookKbCallback =
+        unsafe extern "system" fn(u32, u16, u8, i32, i32, i32, i32);
+    type ViceHookRegFn = unsafe extern "system" fn(Option<ViceHookKbCallback>);
+
+    const VH_SLOTS: usize = 8;
+    static VH_HANDLERS: [std::sync::atomic::AtomicUsize; VH_SLOTS] =
+        [const { std::sync::atomic::AtomicUsize::new(0) }; VH_SLOTS];
+    static VH_PRESSED_WITH_ALT: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 256];
+    static VH_REAL_REGISTER: std::sync::atomic::AtomicUsize =
+        std::sync::atomic::AtomicUsize::new(0);
+    static VH_REAL_UNREGISTER: std::sync::atomic::AtomicUsize =
+        std::sync::atomic::AtomicUsize::new(0);
+    static DLL_NOTIFY_COOKIE: std::sync::atomic::AtomicUsize =
+        std::sync::atomic::AtomicUsize::new(0);
+    static DLL_NOTIFY_INIT: std::sync::Once = std::sync::Once::new();
 
     static HOOKED_MODULES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
     static MOD_KB_HOOK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -507,6 +551,215 @@ mod imp {
         ok
     }
 
+    extern "system" fn mod_get_message_w(
+        lp_msg: *mut MSG,
+        hwnd: HWND,
+        filter_min: u32,
+        filter_max: u32,
+    ) -> i32 {
+        // SAFETY: forwarded to Win32 GetMessageW.
+        let ok = unsafe { GetMessageW(lp_msg, hwnd, filter_min, filter_max) };
+        if ok > 0 {
+            filter_mod_peeked_msg(lp_msg);
+        }
+        ok
+    }
+
+    extern "system" fn mod_get_message_a(
+        lp_msg: *mut MSG,
+        hwnd: HWND,
+        filter_min: u32,
+        filter_max: u32,
+    ) -> i32 {
+        // SAFETY: forwarded to Win32 GetMessageA.
+        let ok = unsafe { GetMessageA(lp_msg, hwnd, filter_min, filter_max) };
+        if ok > 0 {
+            filter_mod_peeked_msg(lp_msg);
+        }
+        ok
+    }
+
+    fn dispatch_vh_slot(
+        slot: usize,
+        key: u32,
+        repeats: u16,
+        scan_code: u8,
+        is_extended: i32,
+        is_with_alt: i32,
+        was_down_before: i32,
+        is_up_now: i32,
+    ) {
+        let vk = u16::try_from(key & 0xFFFF).unwrap_or(0);
+        let alt_down = (is_with_alt != 0) || host_alt_down();
+        let up = is_up_now != 0;
+        let idx = usize::from(vk & 0xFF);
+        let was_pressed = if (vk as usize) < 256 {
+            VH_PRESSED_WITH_ALT[idx].load(Ordering::Acquire)
+        } else {
+            false
+        };
+        if !should_forward_vicehook_key(vk, alt_down, up, was_pressed) {
+            return;
+        }
+        if (vk as usize) < 256 {
+            if !up && alt_down {
+                VH_PRESSED_WITH_ALT[idx].store(true, Ordering::Release);
+            } else if up {
+                VH_PRESSED_WITH_ALT[idx].store(false, Ordering::Release);
+            }
+        }
+        let target = VH_HANDLERS[slot].load(Ordering::Acquire);
+        if target != 0 {
+            // SAFETY: validated ViceHook KeyboardHandler callback registered by an ASI mod.
+            let cb: ViceHookKbCallback = unsafe { std::mem::transmute(target) };
+            unsafe {
+                cb(
+                    key,
+                    repeats,
+                    scan_code,
+                    is_extended,
+                    i32::from(alt_down),
+                    was_down_before,
+                    is_up_now,
+                );
+            }
+        }
+    }
+
+    macro_rules! vh_trampoline {
+        ($name:ident, $slot:expr) => {
+            unsafe extern "system" fn $name(
+                key: u32,
+                repeats: u16,
+                scan_code: u8,
+                is_extended: i32,
+                is_with_alt: i32,
+                was_down_before: i32,
+                is_up_now: i32,
+            ) {
+                dispatch_vh_slot(
+                    $slot,
+                    key,
+                    repeats,
+                    scan_code,
+                    is_extended,
+                    is_with_alt,
+                    was_down_before,
+                    is_up_now,
+                );
+            }
+        };
+    }
+
+    vh_trampoline!(vh_handler_0, 0);
+    vh_trampoline!(vh_handler_1, 1);
+    vh_trampoline!(vh_handler_2, 2);
+    vh_trampoline!(vh_handler_3, 3);
+    vh_trampoline!(vh_handler_4, 4);
+    vh_trampoline!(vh_handler_5, 5);
+    vh_trampoline!(vh_handler_6, 6);
+    vh_trampoline!(vh_handler_7, 7);
+
+    const VH_TRAMPOLINES: [ViceHookKbCallback; VH_SLOTS] = [
+        vh_handler_0,
+        vh_handler_1,
+        vh_handler_2,
+        vh_handler_3,
+        vh_handler_4,
+        vh_handler_5,
+        vh_handler_6,
+        vh_handler_7,
+    ];
+
+    fn ensure_vicehook_fns() {
+        if VH_REAL_REGISTER.load(Ordering::Acquire) != 0 {
+            return;
+        }
+        let name: Vec<u16> = "vicehook.dll\0".encode_utf16().collect();
+        // SAFETY: querying already-loaded ViceHook.dll handle in process.
+        let vh = unsafe { GetModuleHandleW(name.as_ptr()) };
+        if vh.is_null() {
+            return;
+        }
+        // SAFETY: ASCII export names on loaded ViceHook.dll.
+        unsafe {
+            let reg = GetProcAddress(vh, c"keyboardHandlerRegister".as_ptr());
+            if !reg.is_null() {
+                let _ = VH_REAL_REGISTER.compare_exchange(
+                    0,
+                    reg as usize,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+            }
+            let unreg = GetProcAddress(vh, c"keyboardHandlerUnregister".as_ptr());
+            if !unreg.is_null() {
+                let _ = VH_REAL_UNREGISTER.compare_exchange(
+                    0,
+                    unreg as usize,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+            }
+        }
+    }
+
+    extern "system" fn mod_keyboard_handler_register(cb: Option<ViceHookKbCallback>) {
+        ensure_vicehook_fns();
+        let Some(orig_cb) = cb else { return };
+        let orig_addr = orig_cb as *const () as usize;
+        let real = VH_REAL_REGISTER.load(Ordering::Acquire);
+        if real == 0 {
+            return;
+        }
+        let mut chosen_slot = None;
+        for (i, slot) in VH_HANDLERS.iter().enumerate() {
+            if slot.load(Ordering::Acquire) == orig_addr {
+                chosen_slot = Some(i);
+                break;
+            }
+        }
+        if chosen_slot.is_none() {
+            for (i, slot) in VH_HANDLERS.iter().enumerate() {
+                if slot
+                    .compare_exchange(0, orig_addr, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+                {
+                    chosen_slot = Some(i);
+                    break;
+                }
+            }
+        }
+        // SAFETY: calling real ViceHook keyboardHandlerRegister with our gated trampoline (or raw on >8 handlers).
+        let reg_fn: ViceHookRegFn = unsafe { std::mem::transmute(real) };
+        let target = chosen_slot.map_or(orig_cb, |i| VH_TRAMPOLINES[i]);
+        unsafe { reg_fn(Some(target)) };
+    }
+
+    extern "system" fn mod_keyboard_handler_unregister(cb: Option<ViceHookKbCallback>) {
+        ensure_vicehook_fns();
+        let Some(orig_cb) = cb else { return };
+        let orig_addr = orig_cb as *const () as usize;
+        let real = VH_REAL_UNREGISTER.load(Ordering::Acquire);
+        if real == 0 {
+            return;
+        }
+        let mut found_slot = None;
+        for (i, slot) in VH_HANDLERS.iter().enumerate() {
+            if slot
+                .compare_exchange(orig_addr, 0, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                found_slot = Some(i);
+                break;
+            }
+        }
+        // SAFETY: calling real ViceHook keyboardHandlerUnregister with matching trampoline.
+        let unreg_fn: ViceHookRegFn = unsafe { std::mem::transmute(real) };
+        let target = found_slot.map_or(orig_cb, |i| VH_TRAMPOLINES[i]);
+        unsafe { unreg_fn(Some(target)) };
+    }
+
     extern "system" fn filtered_mod_kb_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         let target = MOD_KB_HOOK.load(Ordering::Acquire);
         if code >= 0 {
@@ -610,8 +863,18 @@ mod imp {
             b"SetWindowLongPtrA" => mod_set_window_long_ptr_a as *const () as *mut c_void,
             b"PeekMessageW" => mod_peek_message_w as *const () as *mut c_void,
             b"PeekMessageA" => mod_peek_message_a as *const () as *mut c_void,
+            b"GetMessageW" => mod_get_message_w as *const () as *mut c_void,
+            b"GetMessageA" => mod_get_message_a as *const () as *mut c_void,
             b"SetWindowsHookExW" => mod_set_windows_hook_ex_w as *const () as *mut c_void,
             b"SetWindowsHookExA" => mod_set_windows_hook_ex_a as *const () as *mut c_void,
+            b"keyboardHandlerRegister" => {
+                let _ = VH_REAL_REGISTER.compare_exchange(0, raw as usize, Ordering::AcqRel, Ordering::Acquire);
+                mod_keyboard_handler_register as *const () as *mut c_void
+            }
+            b"keyboardHandlerUnregister" => {
+                let _ = VH_REAL_UNREGISTER.compare_exchange(0, raw as usize, Ordering::AcqRel, Ordering::Acquire);
+                mod_keyboard_handler_unregister as *const () as *mut c_void
+            }
             b"LoadLibraryW" => mod_load_library_w as *const () as *mut c_void,
             b"LoadLibraryA" => mod_load_library_a as *const () as *mut c_void,
             b"LoadLibraryExW" => mod_load_library_ex_w as *const () as *mut c_void,
@@ -706,9 +969,11 @@ mod imp {
                 };
                 let dll_lower = dll_name.to_ascii_lowercase();
                 let is_user32 = dll_lower == "user32.dll";
+                let is_vicehook = dll_lower == "vicehook.dll";
                 let is_kernel32 = dll_lower == "kernel32.dll"
+                    || dll_lower == "kernelbase.dll"
                     || dll_lower.starts_with("api-ms-win-core-libraryloader-");
-                if !is_user32 && !is_kernel32 {
+                if !is_user32 && !is_kernel32 && !is_vicehook {
                     continue;
                 }
                 let ilt_rva = if desc.original_first_thunk != 0 {
@@ -751,11 +1016,46 @@ mod imp {
                             }
                             b"PeekMessageW" => Some(mod_peek_message_w as *const () as usize),
                             b"PeekMessageA" => Some(mod_peek_message_a as *const () as usize),
+                            b"GetMessageW" => Some(mod_get_message_w as *const () as usize),
+                            b"GetMessageA" => Some(mod_get_message_a as *const () as usize),
                             b"SetWindowsHookExW" => {
                                 Some(mod_set_windows_hook_ex_w as *const () as usize)
                             }
                             b"SetWindowsHookExA" => {
                                 Some(mod_set_windows_hook_ex_a as *const () as usize)
+                            }
+                            _ => None,
+                        }
+                    } else if is_vicehook {
+                        match fn_name {
+                            b"keyboardHandlerRegister" => {
+                                let cur = *(base.add(iat_off).cast::<usize>());
+                                if cur != 0
+                                    && cur != (mod_keyboard_handler_register as *const () as usize)
+                                {
+                                    let _ = VH_REAL_REGISTER.compare_exchange(
+                                        0,
+                                        cur,
+                                        Ordering::AcqRel,
+                                        Ordering::Acquire,
+                                    );
+                                }
+                                Some(mod_keyboard_handler_register as *const () as usize)
+                            }
+                            b"keyboardHandlerUnregister" => {
+                                let cur = *(base.add(iat_off).cast::<usize>());
+                                if cur != 0
+                                    && cur
+                                        != (mod_keyboard_handler_unregister as *const () as usize)
+                                {
+                                    let _ = VH_REAL_UNREGISTER.compare_exchange(
+                                        0,
+                                        cur,
+                                        Ordering::AcqRel,
+                                        Ordering::Acquire,
+                                    );
+                                }
+                                Some(mod_keyboard_handler_unregister as *const () as usize)
                             }
                             _ => None,
                         }
@@ -836,6 +1136,90 @@ mod imp {
             install_all_loaded_mods();
         }
     }
+
+    #[repr(C)]
+    struct UnicodeString {
+        length: u16,
+        maximum_length: u16,
+        buffer: *const u16,
+    }
+
+    #[repr(C)]
+    struct LdrDllLoadedNotificationData {
+        flags: u32,
+        full_dll_name: *const UnicodeString,
+        base_dll_name: *const UnicodeString,
+        dll_base: *mut c_void,
+        size_of_image: u32,
+    }
+
+    const LDR_DLL_NOTIFICATION_REASON_LOADED: u32 = 1;
+
+    unsafe extern "system" fn dll_load_callback(
+        reason: u32,
+        data: *const LdrDllLoadedNotificationData,
+        _context: *mut c_void,
+    ) {
+        if reason != LDR_DLL_NOTIFICATION_REASON_LOADED || data.is_null() {
+            return;
+        }
+        // SAFETY: LdrRegisterDllNotification supplies valid LdrDllLoadedNotificationData on load.
+        let info = unsafe { &*data };
+        if info.dll_base.is_null() || info.full_dll_name.is_null() {
+            return;
+        }
+        // SAFETY: valid UNICODE_STRING for mapped DLL path before DllMain executes.
+        let u = unsafe { &*info.full_dll_name };
+        if u.buffer.is_null() || u.length == 0 {
+            return;
+        }
+        let units = usize::from(u.length / 2);
+        // SAFETY: `u.length` bytes = `units` u16 code units.
+        let slice = unsafe { std::slice::from_raw_parts(u.buffer, units) };
+        let path_str = String::from_utf16_lossy(slice);
+        let lower = path_str.to_ascii_lowercase();
+        if lower.ends_with(".asi") || lower.contains("\\mods\\") || lower.contains("/mods/") {
+            install_for_module(info.dll_base, Path::new(&path_str));
+        }
+    }
+
+    pub fn install_dll_monitor() {
+        DLL_NOTIFY_INIT.call_once(|| {
+            let ntdll_name: Vec<u16> = "ntdll.dll\0".encode_utf16().collect();
+            // SAFETY: ntdll.dll is always loaded in every Windows user-mode process.
+            let ntdll = unsafe { GetModuleHandleW(ntdll_name.as_ptr()) };
+            if ntdll.is_null() {
+                return;
+            }
+            // SAFETY: resolving documented LdrRegisterDllNotification from ntdll.
+            let proc = unsafe { GetProcAddress(ntdll, c"LdrRegisterDllNotification".as_ptr()) };
+            if proc.is_null() {
+                return;
+            }
+            type LdrRegisterFn = unsafe extern "system" fn(
+                u32,
+                unsafe extern "system" fn(u32, *const LdrDllLoadedNotificationData, *mut c_void),
+                *mut c_void,
+                *mut *mut c_void,
+            ) -> i32;
+            // SAFETY: calling LdrRegisterDllNotification with matching x64 ABI signature.
+            let register: LdrRegisterFn = unsafe { std::mem::transmute(proc) };
+            let mut cookie: *mut c_void = null_mut();
+            let status = unsafe { register(0, dll_load_callback, null_mut(), &mut cookie) };
+            if status >= 0 && !cookie.is_null() {
+                DLL_NOTIFY_COOKIE.store(cookie as usize, Ordering::Release);
+            }
+        });
+        install_all_loaded_mods();
+    }
+}
+
+/// Registers an early `ntdll!LdrRegisterDllNotification` listener so dynamically loaded
+/// plugins (including `.asi` files loaded asynchronously by `ViceHook.dll`) have their IAT
+/// hotkey gates installed synchronously before `DllMain` runs.
+pub fn install_dll_monitor() {
+    #[cfg(windows)]
+    imp::install_dll_monitor();
 }
 
 /// Installs Win32 keyboard/hotkey isolation (`Alt + <key>`) on a loaded mod module's IAT.
@@ -948,5 +1332,24 @@ mod tests {
     fn borderless_alt_enter_disabled_when_mods_loaded() {
         assert!(should_allow_borderless_alt_enter(false));
         assert!(!should_allow_borderless_alt_enter(true));
+    }
+
+    #[test]
+    fn vicehook_callback_gates_bare_keys_and_releases_cleanly() {
+        // Bare F7 / F9 / Up / Enter must be suppressed so Kerosene never steals port keys.
+        for vk in [VK_F7, VK_F9, VK_F10, VK_UP, VK_DOWN, VK_RETURN, VK_BACK, VK_X, VK_Z] {
+            assert!(!should_forward_vicehook_key(vk, false, false, false), "bare down {vk:#x}");
+            assert!(!should_forward_vicehook_key(vk, false, true, false), "bare up {vk:#x}");
+            // With Alt held, key-down and key-up reach the mod.
+            assert!(should_forward_vicehook_key(vk, true, false, false), "alt down {vk:#x}");
+            assert!(should_forward_vicehook_key(vk, true, true, true), "alt up {vk:#x}");
+            // If user releases Alt before releasing F7, key-up still finishes cleanly without stuck key.
+            assert!(should_forward_vicehook_key(vk, false, true, true), "alt released before up {vk:#x}");
+        }
+        // OS Alt+F4 / Alt+Tab / Alt+Esc / bare F4 never forward.
+        assert!(!should_forward_vicehook_key(VK_F4, false, false, false));
+        assert!(!should_forward_vicehook_key(VK_F4, true, false, false));
+        assert!(!should_forward_vicehook_key(VK_TAB, true, false, false));
+        assert!(!should_forward_vicehook_key(VK_ESCAPE, true, false, false));
     }
 }

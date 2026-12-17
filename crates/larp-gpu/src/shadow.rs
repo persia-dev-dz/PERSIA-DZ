@@ -332,8 +332,8 @@ fn persia_copy_ring_enabled() -> bool {
     parse_persia_copy_ring(raw.as_deref(), crate::profile::is_persia())
 }
 
-const PERSIA_COPIES_NORMAL_CAP: u64 = 192 << 20;
-const PERSIA_COPIES_PRESSURE_CAP: u64 = 96 << 20;
+const PERSIA_COPIES_NORMAL_CAP: u64 = 256 << 20;
+const PERSIA_COPIES_PRESSURE_CAP: u64 = 160 << 20;
 
 pub(crate) fn persia_copies_limit() -> u64 {
     persia_copies_limit_for(
@@ -487,8 +487,11 @@ pub(crate) fn race(kind: usize, what: impl FnOnce() -> String) {
 /// window, if it is to be there ([`WINDOW_MAPPED_MOST`]).
 fn window_mapped_for(size: u64, spilled: &mut bool) -> Option<(ID3D12Resource, *mut u8)> {
     let host = host()?;
-    let room = crate::cardmem::may_place(size);
-    if !room || MAPPED[0].fetch_add(size, Ordering::Relaxed) + size > WINDOW_MAPPED_MOST {
+    let persia = crate::profile::is_persia();
+    let mapped_cap = effective_copy_cap(WINDOW_MAPPED_MOST, persia, persia_copy_ring_enabled());
+    let room = crate::cardmem::may_place(size)
+        && (!persia || crate::hostmem::pool_card_bytes(crate::hostmem::Pool::Copies).saturating_add(size) <= mapped_cap);
+    if !room || MAPPED[0].fetch_add(size, Ordering::Relaxed) + size > mapped_cap {
         if room {
             MAPPED[0].fetch_sub(size, Ordering::Relaxed);
         }
@@ -2109,13 +2112,15 @@ pub(crate) fn let_go_idle() {
         0
     };
     let cap = persia_copies_limit();
+    let mapped_bytes = MAPPED[0].load(Ordering::Relaxed);
     let pressured = persia && crate::cardmem::persia_pressured();
-    let persia_over = persia && (pressured || total_copies > cap);
+    let persia_over = persia && (pressured || total_copies > cap || mapped_bytes > cap);
     let min_frames = if persia_over { 2 } else { 4 };
+    let over_bytes = total_copies.max(mapped_bytes);
     let max_retire = if pressured {
         None
-    } else if persia && total_copies > cap {
-        Some(total_copies.saturating_sub(cap.saturating_sub(32 << 20)))
+    } else if persia && over_bytes > cap {
+        Some(over_bytes.saturating_sub(cap.saturating_sub(32 << 20)))
     } else {
         None
     };
@@ -2125,7 +2130,7 @@ pub(crate) fn let_go_idle() {
         crate::host::sample_shadow_ram,
         |s, ram_idle_ms| {
             let idle_ms = if persia_over {
-                ram_idle_ms.min(if pressured { 0 } else { 250 })
+                ram_idle_ms.min(if pressured { 0 } else { 80 })
             } else {
                 ram_idle_ms
             };
@@ -2137,7 +2142,7 @@ pub(crate) fn let_go_idle() {
         max_retire,
         |s, ram_idle_ms| {
             let idle_ms = if persia_over {
-                ram_idle_ms.min(if pressured { 0 } else { 250 })
+                ram_idle_ms.min(if pressured { 0 } else { 80 })
             } else {
                 ram_idle_ms
             };
@@ -6279,7 +6284,12 @@ fn window_mirror(start: u64, len: u64, card_only: bool) -> Option<Shadow> {
 pub(crate) fn place_move(copy: &Arc<Shadow>, bytes: u64, frame: u64) -> bool {
     let (start, len) = copy.span();
     let replacement = if copy.window {
-        if MAPPED[0].load(Ordering::Relaxed) + bytes > WINDOW_MAPPED_MOST {
+        let cap = effective_copy_cap(
+            WINDOW_MAPPED_MOST,
+            crate::profile::is_persia(),
+            persia_copy_ring_enabled(),
+        );
+        if MAPPED[0].load(Ordering::Relaxed) + bytes > cap {
             return false;
         }
         window_mirror(start, len, true)

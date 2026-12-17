@@ -207,6 +207,7 @@ pub fn load_mods() {
         tracing::info!("mods: off (LARP_NO_MODS=1)");
         return;
     }
+    larp_hle::mod_hotkeys::install_dll_monitor();
     let folders: Vec<Vec<PathBuf>> = mod_dirs()
         .iter()
         .filter_map(|dir| std::fs::read_dir(dir).ok())

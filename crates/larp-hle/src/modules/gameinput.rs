@@ -436,7 +436,7 @@ fn menu_chord(pads: &[Option<PadState>; PADS], hid: Option<PadState>) -> bool {
 
 /// Menu inputs held on the host's pads (joined) and keyboard.
 fn menu_held(pad: &PadState, keys: &[KeyState], back: u32, chord: bool) -> u32 {
-    menu_held_with_alt(pad, keys, back, chord, false)
+    menu_held_with_alt(pad, keys, back, chord, crate::mod_hotkeys::host_alt_down())
 }
 
 fn menu_held_with_alt(pad: &PadState, keys: &[KeyState], back: u32, chord: bool, alt_down: bool) -> u32 {

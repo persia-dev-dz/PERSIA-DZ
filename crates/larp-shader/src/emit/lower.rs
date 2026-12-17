@@ -124,9 +124,15 @@ fn host_float_bits_gating_and_legacy_mul_shortcut() {
     assert_eq!(resolve_host_float_bits(0b101, true), 0b101);
     assert_eq!(resolve_host_float_bits(0xff, true), 0b111);
     assert!(!parse_persia_fp16_opt(None, false));
-    assert!(!parse_persia_fp16_opt(None, true));
+    assert!(parse_persia_fp16_opt(None, true));
     assert!(parse_persia_fp16_opt(Some("1"), true));
     assert!(!parse_persia_fp16_opt(Some("0"), true));
+    assert_eq!(resolve_host_float_bits_with_profile(None, false, false), 0);
+    assert_eq!(resolve_host_float_bits_with_profile(None, true, false), 0);
+    assert_eq!(resolve_host_float_bits_with_profile(None, false, true), 0);
+    assert_eq!(resolve_host_float_bits_with_profile(None, true, true), 0b111);
+    assert_eq!(resolve_host_float_bits_with_profile(Some(0), true, true), 0);
+    assert_eq!(resolve_host_float_bits_with_profile(Some(0b101), true, true), 0b101);
 
     let prev = set_test_host_float_bits(Some(0b010));
     let mut m = Module::default();
@@ -3056,8 +3062,12 @@ pub fn set_host_persia_profile(on: bool) {
     HOST_PERSIA_PROFILE.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-pub(crate) fn parse_persia_fp16_opt(raw: Option<&str>, _persia_nvidia: bool) -> bool {
-    matches!(raw.map(str::trim), Some("1" | "on" | "true" | "ON" | "TRUE"))
+pub(crate) fn parse_persia_fp16_opt(raw: Option<&str>, persia_nvidia: bool) -> bool {
+    match raw.map(str::trim) {
+        Some("0" | "off" | "false" | "OFF" | "FALSE") => false,
+        Some("1" | "on" | "true" | "ON" | "TRUE") => true,
+        _ => persia_nvidia,
+    }
 }
 
 fn persia_fp16_opt_enabled() -> bool {
@@ -3180,34 +3190,42 @@ pub(crate) fn resolve_host_float_bits(raw_bits: u32, is_nvidia: bool) -> u32 {
     if is_nvidia { raw_bits & 0b111 } else { 0 }
 }
 
-/// Bitmask of enabled host float fast-paths (bit 0: FMax/FMin, bit 1: legacy_mul,
-/// bit 2: med3 clamp). Opt-in on NVIDIA via `LARP_HOST_FLOAT=1` (or bitmask `1..7`);
-/// defaults to `0` (off) so existing shader caches and default lowering stay unchanged.
-/// Bitmask of enabled host float fast-paths (bit 0: FMax/FMin, bit 1: legacy_mul,
-/// bit 2: med3 clamp). Opt-in on NVIDIA via `LARP_HOST_FLOAT=1` (or bitmask `1..7`);
-/// defaults to `0` (off) so existing VSH5 shader caches and default glass/water lowering stay unchanged.
+pub(crate) fn resolve_host_float_bits_with_profile(
+    env_bits: Option<u32>,
+    is_nvidia: bool,
+    is_persia: bool,
+) -> u32 {
+    let raw_bits = env_bits.unwrap_or(if is_nvidia && is_persia { 0b111 } else { 0 });
+    resolve_host_float_bits(raw_bits, is_nvidia)
+}
+
+fn parse_host_float_env(raw: Option<&str>) -> Option<u32> {
+    let s = raw?.trim();
+    if s == "0" || s.eq_ignore_ascii_case("off") {
+        Some(0)
+    } else if s == "1" || s.eq_ignore_ascii_case("on") {
+        Some(0b111)
+    } else {
+        s.parse::<u32>().ok().map(|b| b & 0b111)
+    }
+}
+
+/// Bitmask of enabled host float fast-paths (`bit 0: FMax/FMin`, `bit 1: legacy_mul`,
+/// `bit 2: med3 clamp`). Defaults to `0b111` on NVIDIA under `PERSIA_6GB_16GB` when
+/// `LARP_HOST_FLOAT` is unset; explicit `LARP_HOST_FLOAT=0..7` always overrides, and
+/// remains `0` on non-NVIDIA hardware.
 pub fn host_float_bits() -> u32 {
     #[cfg(test)]
     if let Some(bits) = TEST_HOST_FLOAT_BITS.get() {
         return bits & 0b111;
     }
-    static ASKED: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    let bits = *ASKED.get_or_init(|| {
-        std::env::var("LARP_HOST_FLOAT")
-            .ok()
-            .and_then(|v| {
-                let s = v.trim();
-                if s == "0" || s.eq_ignore_ascii_case("off") {
-                    Some(0)
-                } else if s == "1" || s.eq_ignore_ascii_case("on") {
-                    Some(0b111)
-                } else {
-                    s.parse::<u32>().ok().map(|b| b & 0b111)
-                }
-            })
-            .unwrap_or(0)
-    });
-    resolve_host_float_bits(bits, HOST_NVIDIA.load(std::sync::atomic::Ordering::Relaxed))
+    static ENV_BITS: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    let env_bits = *ENV_BITS.get_or_init(|| parse_host_float_env(std::env::var("LARP_HOST_FLOAT").ok().as_deref()));
+    resolve_host_float_bits_with_profile(
+        env_bits,
+        HOST_NVIDIA.load(std::sync::atomic::Ordering::Relaxed),
+        HOST_PERSIA_PROFILE.load(std::sync::atomic::Ordering::Relaxed),
+    )
 }
 
 #[cfg(test)]

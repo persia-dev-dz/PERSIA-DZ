@@ -73,7 +73,7 @@ echo   %GRY%+-------------------------------------------------------------------
 echo   %GRY%^|%RST%  %WHT%GPU:%RST% %CYN%!GPU_VENDOR!%RST%  %GRY%^|%RST%  %WHT%FG:%RST% %GRN%!FG_MODE!%RST%  %GRY%^|%RST%  %WHT%UNLOCKER:%RST% %GLD%!MFG_UNLOCKER!%RST%  %GRY%^|%RST%  %WHT%PROFILE:%RST% %CYN%!HW_PROFILE!%RST%
 echo   %GRY%^|%RST%  %WHT%RES:%RST% %MAG%!RES_W!x!RES_H! (!RES_NAME!)%RST%  %GRY%^|%RST%  %WHT%PROFILE:%RST% %CYN%!HW_PROFILE!%RST%  %GRY%^|%RST%  %WHT%VRS:%RST% %WHT%!VRS_LABEL!%RST%
 echo   %GRY%^|%RST%  %WHT%DLL:%RST% SDL3 !SDL3_STAT! ^| DLSS !DLSS_STAT! ^| SL !SL_STAT! ^| MFG !MFG_STAT! ^| FSR !FSR_STAT! ^| XeSS !XESS_STAT!
-echo   %GRY%^|%RST%  %WHT%MOD:%RST% Kerosene Alt+F7 !MOD_MENU! !MOD_STAT!  %GRY%^|%RST%  %WHT%INT8:%RST% %CYN%!DLSS_INT8!%RST%
+echo   %GRY%^|%RST%  %WHT%MOD:%RST% Kerosene Alt+F7 / Ghost Alt+F9 !MOD_MENU! !MOD_STAT!  %GRY%^|%RST%  %WHT%PORT:%RST% F7/F9/F10  %GRY%^|%RST%  %WHT%INT8:%RST% %CYN%!DLSS_INT8!%RST%
 echo   %GRY%^|%RST%  %WHT%GTA:%RST% %WHT%!GTA_DIR!%RST%
 echo   %GRY%+------------------------------------------------------------------------------+%RST%
 echo.

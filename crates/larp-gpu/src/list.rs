@@ -1899,7 +1899,9 @@ extern "system" fn clear_rtv(
         uses(list, record.resource, RENDER_TARGET);
         if persia_discard_rt_enabled() && rects.is_none() {
             let d = texture.GetDesc();
-            if should_discard_before_clear(true, true, d.MipLevels, d.DepthOrArraySize, true) {
+            if d.Dimension != windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DIMENSION_BUFFER
+                && should_discard_before_clear(true, true, d.MipLevels, d.DepthOrArraySize, true)
+            {
                 list.list.DiscardResource(&*texture, None);
             }
         }
@@ -1959,7 +1961,9 @@ extern "system" fn clear_dsv(
     unsafe {
         if persia_discard_rt_enabled() && rects.is_none() && (flags & 3) == 3 {
             let d = texture.GetDesc();
-            if should_discard_before_clear(true, true, d.MipLevels, d.DepthOrArraySize, true) {
+            if d.Dimension != windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DIMENSION_BUFFER
+                && should_discard_before_clear(true, true, d.MipLevels, d.DepthOrArraySize, true)
+            {
                 list.list.DiscardResource(&*texture, None);
             }
         }
@@ -3236,8 +3240,12 @@ pub(crate) fn submitted_as(this: This) -> This {
 #[cfg(test)]
 mod wait_tests;
 
-fn parse_persia_discard_rt(raw: Option<&str>, _persia_active: bool) -> bool {
-    matches!(raw.map(str::trim), Some("1" | "on" | "true" | "ON" | "TRUE"))
+fn parse_persia_discard_rt(raw: Option<&str>, persia_active: bool) -> bool {
+    match raw.map(str::trim) {
+        Some("0" | "off" | "false" | "OFF" | "FALSE") => false,
+        Some("1" | "on" | "true" | "ON" | "TRUE") => true,
+        _ => persia_active,
+    }
 }
 
 fn persia_discard_rt_enabled() -> bool {
@@ -3261,10 +3269,10 @@ mod discard_tests {
     #[test]
     fn discard_resource_guards_partial_rects_mips_and_flags() {
         use super::{parse_persia_discard_rt, should_discard_before_clear};
-        // Default OFF in production (opt-in only).
+        // Default ON under PERSIA_6GB_16GB (opt-out via =0), OFF on Standard profile.
         assert!(!parse_persia_discard_rt(None, false));
-        assert!(!parse_persia_discard_rt(None, true));
-        assert!(parse_persia_discard_rt(Some("1"), true));
+        assert!(parse_persia_discard_rt(None, true));
+        assert!(parse_persia_discard_rt(Some("1"), false));
         assert!(!parse_persia_discard_rt(Some("0"), true));
 
         assert!(should_discard_before_clear(true, true, 1, 1, true));

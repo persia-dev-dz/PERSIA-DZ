@@ -1776,11 +1776,12 @@ fn transition_runs(textures: &[Texture], enabled: bool) -> std::borrow::Cow<'_, 
     Cow::Owned(runs)
 }
 
-fn parse_persia_barrier_opt(raw: Option<&str>, _persia_active: bool) -> bool {
-    matches!(
-        raw.map(str::trim),
-        Some("1" | "on" | "true" | "ON" | "TRUE" | "fold" | "FOLD" | "2")
-    )
+fn parse_persia_barrier_opt(raw: Option<&str>, persia_active: bool) -> bool {
+    match raw.map(str::trim) {
+        Some("0" | "off" | "false" | "OFF" | "FALSE") => false,
+        Some("1" | "on" | "true" | "ON" | "TRUE" | "fold" | "FOLD" | "2") => true,
+        _ => persia_active,
+    }
 }
 
 fn persia_barrier_opt_enabled() -> bool {
@@ -1795,16 +1796,26 @@ fn persia_barrier_fold_enabled() -> bool {
     matches!(raw.as_deref().map(str::trim), Some("fold" | "FOLD" | "2"))
 }
 
+fn is_pure_noop_texture_barrier(next: &Texture) -> bool {
+    next.flags == 0
+        && next.layout[0] == next.layout[1]
+        && next.sync == [SYNC_NONE, SYNC_NONE]
+        && next.access == [ACCESS_NO_ACCESS, ACCESS_NO_ACCESS]
+}
+
+fn fold_texture_barriers_cow(textures: &[Texture], allow_fold: bool) -> std::borrow::Cow<'_, [Texture]> {
+    if !allow_fold && !textures.iter().any(is_pure_noop_texture_barrier) {
+        return std::borrow::Cow::Borrowed(textures);
+    }
+    std::borrow::Cow::Owned(fold_texture_barriers(textures, allow_fold))
+}
+
 fn fold_texture_barriers(textures: &[Texture], allow_fold: bool) -> Vec<Texture> {
     let mut out: Vec<Texture> = Vec::with_capacity(textures.len());
     for &next in textures {
         // Only drop pure zero-sync / zero-access self-transitions; never drop
         // execution or memory barriers (`SYNC_*` / `ACCESS_*` / `UAV` / `RT`).
-        let is_pure_noop = next.flags == 0
-            && next.layout[0] == next.layout[1]
-            && next.sync == [SYNC_NONE, SYNC_NONE]
-            && next.access == [ACCESS_NO_ACCESS, ACCESS_NO_ACCESS];
-        if is_pure_noop {
+        if is_pure_noop_texture_barrier(&next) {
             continue;
         }
         if allow_fold
@@ -1832,11 +1843,11 @@ fn fold_texture_barriers(textures: &[Texture], allow_fold: bool) -> Vec<Texture>
 fn record(list7: &ID3D12GraphicsCommandList7, globals: &[Global], textures: &[Texture]) {
     let folded_opt;
     let textures = if textures.len() > 1 && (persia_barrier_opt_enabled() || persia_barrier_fold_enabled()) {
-        folded_opt = fold_texture_barriers(textures, persia_barrier_fold_enabled());
+        folded_opt = fold_texture_barriers_cow(textures, persia_barrier_fold_enabled());
         if globals.is_empty() && folded_opt.is_empty() {
             return;
         }
-        folded_opt.as_slice()
+        folded_opt.as_ref()
     } else {
         textures
     };
@@ -3487,8 +3498,8 @@ mod copy_source_layout_tests {
     fn persia_barrier_opt_folds_runs_and_drops_noops() {
         use super::{fold_texture_barriers, parse_persia_barrier_opt};
         assert!(!parse_persia_barrier_opt(None, false));
-        assert!(!parse_persia_barrier_opt(None, true));
-        assert!(parse_persia_barrier_opt(Some("1"), true));
+        assert!(parse_persia_barrier_opt(None, true));
+        assert!(parse_persia_barrier_opt(Some("1"), false));
         assert!(parse_persia_barrier_opt(Some("fold"), false));
         assert!(!parse_persia_barrier_opt(Some("0"), true));
 

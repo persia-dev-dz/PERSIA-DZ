@@ -788,7 +788,14 @@ fn sweep() {
     static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let now = now_ms();
     let last = LAST.load(Ordering::Relaxed);
-    let interval_ms = if crate::cardmem::persia_pressured() { 150 } else { 1000 };
+    let interval_ms = if crate::cardmem::persia_pressured()
+        || (crate::profile::is_persia()
+            && crate::hostmem::pool_card_bytes(crate::hostmem::Pool::Copies) > crate::shadow::persia_copies_limit())
+    {
+        80
+    } else {
+        1000
+    };
     if now < last + interval_ms
         || LAST
             .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
