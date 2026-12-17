@@ -41,6 +41,9 @@ set "DLSS_PRESET=K"
 set "VRS_MODE=0"
 set "ASYNC_COMPUTE=1"
 set "OVERLAY_MODE=full"
+set "DLSS_INT8=off"
+set "MOD_MENU=ON"
+set "FPS_CAP=ini"
 
 if exist "%CFG_FILE%" call "%CFG_FILE%"
 if not defined GPU_TIER set "GPU_TIER=low"
@@ -48,6 +51,9 @@ if not defined DLSS_PRESET set "DLSS_PRESET=K"
 if not defined VRS_MODE set "VRS_MODE=0"
 if not defined ASYNC_COMPUTE set "ASYNC_COMPUTE=1"
 if not defined OVERLAY_MODE set "OVERLAY_MODE=full"
+if not defined DLSS_INT8 set "DLSS_INT8=off"
+if not defined MOD_MENU set "MOD_MENU=ON"
+if not defined FPS_CAP set "FPS_CAP=ini"
 
 if not defined GPU_VENDOR call :GPU_WIZARD
 if not defined GTA_DIR call :CONFIG_GTA
@@ -64,7 +70,8 @@ call :BANNER "%CYN%" "%GLD%"
 echo   %GRY%+------------------------------------------------------------------------------+%RST%
 echo   %GRY%^|%RST%  %WHT%GPU:%RST% %CYN%!GPU_VENDOR!%RST%  %GRY%^|%RST%  %WHT%FG:%RST% %GRN%!FG_MODE!%RST%  %GRY%^|%RST%  %WHT%UNLOCKER:%RST% %GLD%!MFG_UNLOCKER!%RST%  %GRY%^|%RST%  %WHT%PROFILE:%RST% %CYN%!HW_PROFILE!%RST%
 echo   %GRY%^|%RST%  %WHT%RES:%RST% %MAG%!RES_W!x!RES_H! (!RES_NAME!)%RST%  %GRY%^|%RST%  %WHT%PROFILE:%RST% %CYN%!HW_PROFILE!%RST%  %GRY%^|%RST%  %WHT%VRS:%RST% %WHT%!VRS_LABEL!%RST%
-echo   %GRY%^|%RST%  %WHT%DLL:%RST% SDL3 !SDL3_STAT! ^| DLSS !DLSS_STAT! ^| SL !SL_STAT! ^| MFG !MFG_STAT! ^| FSR !FSR_STAT!
+echo   %GRY%^|%RST%  %WHT%DLL:%RST% SDL3 !SDL3_STAT! ^| DLSS !DLSS_STAT! ^| SL !SL_STAT! ^| MFG !MFG_STAT! ^| FSR !FSR_STAT! ^| XeSS !XESS_STAT!
+echo   %GRY%^|%RST%  %WHT%MOD:%RST% Kerosene F4 !MOD_MENU! !MOD_STAT!  %GRY%^|%RST%  %WHT%INT8:%RST% %CYN%!DLSS_INT8!%RST%
 echo   %GRY%^|%RST%  %WHT%GTA:%RST% %WHT%!GTA_DIR!%RST%
 echo   %GRY%+------------------------------------------------------------------------------+%RST%
 echo.
@@ -103,9 +110,9 @@ echo   %MAG%^|%RST%  %GLD%[ 1 ]%RST%  %BOLD%%WHT%DOSSIER GTA%RST%         : %CYN
 echo   %MAG%^|%RST%  %GLD%[ 2 ]%RST%  %BOLD%%WHT%MFG UNLOCKER%RST%        : %GRN%!MFG_UNLOCKER!%RST%   %GRY%(Toggle ON / OFF)%RST%
 echo   %MAG%^|%RST%  %GLD%[ 3 ]%RST%  %BOLD%%WHT%RESOLUTION (4K)%RST%     : %GLD%!RES_W!x!RES_H!  (!RES_NAME!)%RST%
 echo   %MAG%^|%RST%  %GLD%[ 4 ]%RST%  %BOLD%%WHT%CHANGE GPU%RST%          : %CYN%!GPU_VENDOR!%RST%   %GRY%(NVIDIA / AMD / INTEL)%RST%
-echo   %MAG%^|%RST%  %GLD%[ 5 ]%RST%  %BOLD%%WHT%RUNTIME OPTIONS%RST%     : %GRN%FG=!FG_MODE! ^| Prof=!HW_PROFILE! ^| VRS=!VRS_LABEL! ^| F9=!OVERLAY_MODE!%RST%
+echo   %MAG%^|%RST%  %GLD%[ 5 ]%RST%  %BOLD%%WHT%RUNTIME OPTIONS%RST%     : %GRN%FG=!FG_MODE! ^| Prof=!HW_PROFILE! ^| INT8=!DLSS_INT8! ^| Mods=!MOD_MENU!%RST%
 echo   %MAG%^|%RST%  %GLD%[ 6 ]%RST%  %BOLD%%WHT%SETTINGS.INI EDITOR%RST% : %WHT%Edit graphics keys or open Notepad%RST%
-echo   %MAG%^|%RST%  %GLD%[ 7 ]%RST%  %BOLD%%WHT%RUNTIMES ^& HAGS%RST%     : %WHT%Auto-Download DLSS/SL/MFG/FSR/SDL3 ^& Check%RST%
+echo   %MAG%^|%RST%  %GLD%[ 7 ]%RST%  %BOLD%%WHT%RUNTIMES ^& HAGS%RST%     : %WHT%Download Core / NVIDIA (DLSS5/INT8/RR) / AMD / Intel%RST%
 echo   %MAG%^|%RST%  %GLD%[ 8 ]%RST%  %BOLD%%WHT%CLEAR SHADER CACHE%RST%  : %GRY%(Safe: keeps saves ^& settings.ini)%RST%
 echo   %MAG%+------------------------------------------------------------------------------+%RST%
 echo.
@@ -326,12 +333,15 @@ echo   %MAG%^|%RST%  %GLD%[ 4 ]%RST%  %WHT%DLSS Preset%RST%            : %CYN%!D
 echo   %MAG%^|%RST%  %GLD%[ 5 ]%RST%  %WHT%VRS Mode%RST%               : %WHT%!VRS_LABEL!%RST%   %GRY%(OFF recommended for sharp geo)%RST%
 echo   %MAG%^|%RST%  %GLD%[ 6 ]%RST%  %WHT%Async Compute%RST%          : %WHT%!ASYNC_LABEL!%RST%
 echo   %MAG%^|%RST%  %GLD%[ 7 ]%RST%  %WHT%F9 Perf Overlay%RST%        : %WHT%!OVERLAY_MODE!%RST%   %GRY%(full / simple / off)%RST%
+echo   %MAG%^|%RST%  %GLD%[ 8 ]%RST%  %WHT%DLSS INT8 Mode%RST%         : %CYN%!DLSS_INT8!%RST%   %GRY%(off / auto-int8 / auto-perf)%RST%
+echo   %MAG%^|%RST%  %GLD%[ 9 ]%RST%  %WHT%Mod Menu (Kerosene F4)%RST% : %GRN%!MOD_MENU!%RST%   %GRY%(ON / OFF)%RST%
+echo   %MAG%^|%RST%  %GLD%[ F ]%RST%  %WHT%FPS Cap (Frame Pacer)%RST%  : %CYN%!FPS_CAP!%RST%   %GRY%(ini / off / 30 / 40 / 60)%RST%
 echo   %MAG%+------------------------------------------------------------------------------+%RST%
 echo.
 echo       %GRY%[ 0 ]  BACK%RST%
 echo.
 set "OP="
-set /p "OP=  %MAG%OPTIONS >%RST% Choose [0-7]: "
+set /p "OP=  %MAG%OPTIONS >%RST% Choose [0-9 / F]: "
 if "!OP!"=="0" exit /b 0
 if "!OP!"=="1" (
     if /i "!FG_MODE!"=="ini" (set "FG_MODE=off") else if /i "!FG_MODE!"=="off" (set "FG_MODE=2x") else if /i "!FG_MODE!"=="2x" (set "FG_MODE=3x") else if /i "!FG_MODE!"=="3x" (set "FG_MODE=4x") else (set "FG_MODE=ini")
@@ -343,6 +353,13 @@ if "!OP!"=="5" (if "!VRS_MODE!"=="1" (set "VRS_MODE=0") else (set "VRS_MODE=1"))
 if "!OP!"=="6" (if "!ASYNC_COMPUTE!"=="1" (set "ASYNC_COMPUTE=0") else (set "ASYNC_COMPUTE=1"))
 if "!OP!"=="7" (
     if /i "!OVERLAY_MODE!"=="full" (set "OVERLAY_MODE=simple") else if /i "!OVERLAY_MODE!"=="simple" (set "OVERLAY_MODE=off") else (set "OVERLAY_MODE=full")
+)
+if "!OP!"=="8" (
+    if /i "!DLSS_INT8!"=="off" (set "DLSS_INT8=auto-int8") else if /i "!DLSS_INT8!"=="auto-int8" (set "DLSS_INT8=auto-perf") else (set "DLSS_INT8=off")
+)
+if "!OP!"=="9" (if /i "!MOD_MENU!"=="ON" (set "MOD_MENU=OFF") else (set "MOD_MENU=ON"))
+if /i "!OP!"=="F" (
+    if /i "!FPS_CAP!"=="ini" (set "FPS_CAP=30") else if "!FPS_CAP!"=="30" (set "FPS_CAP=40") else if "!FPS_CAP!"=="40" (set "FPS_CAP=60") else if "!FPS_CAP!"=="60" (set "FPS_CAP=off") else (set "FPS_CAP=ini")
 )
 call :SAVE_CONFIG
 goto OPTIONS_MENU
@@ -405,27 +422,51 @@ call :PROBE_STATUS
 call :BANNER "%GRN%" "%CYN%"
 echo                    %BG_GRN%  RUNTIMES AUTO-DOWNLOADER ^& HEALTH  %RST%
 echo.
-echo   %WHT%Windows HAGS (HwSchMode=2):%RST% !HAGS_STAT!
-echo   %GRY%Folder: %APP_DIR%%RST%
-echo   - SDL3.dll                         : !SDL3_STAT!
-echo   - D3D12\D3D12Core.dll              : !D3D12_STAT!
-echo   - dlss\nvngx_dlss.dll              : !DLSS_STAT!
-echo   - streamline\sl.interposer.dll     : !SL_STAT!  ^(sl.dlss_g: !SL_DLSSG_STAT!^)
-echo   - mfg\MFGUnlocker.dll              : !MFG_STAT!
-echo   - fsr\amd_fidelityfx_loader_dx12   : !FSR_STAT!
+echo   %WHT%Windows HAGS (HwSchMode=2):%RST% !HAGS_STAT!  %GRY%^|%RST%  %WHT%Folder:%RST% %APP_DIR%
 echo.
-echo       %GRN%[ 1 ]%RST%  Download NVIDIA Pack   %GRY%(SDL3 + D3D12 + DLSS + Streamline + MFG)%RST%
-echo       %RED%[ 2 ]%RST%  Download AMD/Intel Pack %GRY%(SDL3 + D3D12 + FSR 2.4.0)%RST%
-echo       %GLD%[ 3 ]%RST%  Download MFG-Unlocker v1.7.3 Only
-echo       %CYN%[ B ]%RST%  Open MFG_STREAMLINE_SETUP.md
-echo       %GRY%[ 0 ]  BACK%RST%
+echo   %CYN%[ CORE ]%RST%
+echo     - Direct3D 12 Agility SDK 1.620.2                : !D3D12_STAT!
+echo     - SDL3 3.4.20                                    : !SDL3_STAT!
+echo   %GRN%[ NVIDIA ]%RST%
+echo     - NVIDIA DLSS 310.9.16                           : !DLSS_STAT!
+echo     - NVIDIA Reflex 2 Frame Warp 310.7               : !LATEWARP_STAT!
+echo     - NVIDIA Streamline 2.14.16                      : !SL_STAT!  ^(sl.dlss_g: !SL_DLSSG_STAT!^)
+echo     - Universal MFG-Unlocker 1.7.3                   : !MFG_STAT!
+echo     - NVIDIA DLSS Ray Reconstruction 310.9.16        : !DLSSRR_STAT!
+echo     - DLSS 5 Neural Rendering 310.9.16 (RTX 50)      : !DLSS5_RTX50_STAT!
+echo     - DLSS 5 Neural Rendering 310.9.16 (openNR 2/3/4): !DLSS5_OPENNR_STAT!
+echo     - DLSS INT8 Accelerator 0.4.3-bugfix2            : !DLSSINT8_STAT!
+echo   %RED%[ AMD ]%RST%
+echo     - AMD FidelityFX 2.4.0                           : !FSR_STAT!
+echo   %BLU%[ INTEL ]%RST%
+echo     - Intel XeSS 3.0.2                               : !XESS_STAT!
+echo.
+echo   %WHT%DOWNLOAD PACKS:%RST%
+echo     %CYN%[ 1 ]%RST% Core Pack              %GRY%(D3D12 Agility SDK + SDL3)%RST%
+echo     %GRN%[ 2 ]%RST% NVIDIA Essential Pack  %GRY%(Core + DLSS + Reflex 2 + Streamline + MFG)%RST%
+echo     %GRN%[ 3 ]%RST% NVIDIA DLSS Ray Recon  %GRY%(nvngx_dlssd.dll 310.9.16)%RST%
+echo     %GLD%[ 4 ]%RST% DLSS 5 Neural (RTX 50) %GRY%(NVIDIA-signed ~745 MB; enable in-game F10)%RST%
+echo     %GLD%[ 5 ]%RST% DLSS 5 Neural (20/30/40) %GRY%(openNR ~745 MB; enable in-game F10)%RST%
+echo     %GRN%[ 6 ]%RST% DLSS INT8 Accelerator  %GRY%(RTX 20/30 speedup -> dlss-int8\)%RST%
+echo     %RED%[ 7 ]%RST% AMD Pack               %GRY%(Core + FidelityFX 2.4.0)%RST%
+echo     %BLU%[ 8 ]%RST% Intel Pack             %GRY%(Core + XeSS 3.0.2)%RST%
+echo     %GLD%[ 9 ]%RST% MFG-Unlocker 1.7.3 Only
+echo     %MAG%[ A ]%RST% Download ALL Standard  %GRY%(Core + NVIDIA Essential + AMD + Intel)%RST%
+echo     %CYN%[ B ]%RST% Open MFG_STREAMLINE_SETUP.md    %GRY%^|%RST%    %GRY%[ 0 ] BACK%RST%
 echo.
 set "HP="
-set /p "HP=  %GRN%RUNTIME >%RST% Choose [0-3 / B]: "
+set /p "HP=  %GRN%RUNTIME >%RST% Choose [0-9 / A / B]: "
 if "!HP!"=="0" exit /b 0
-if "!HP!"=="1" (call :DOWNLOAD_PACK NVIDIA_PACK & goto RUNTIMES_MENU)
-if "!HP!"=="2" (call :DOWNLOAD_PACK AMD_PACK & goto RUNTIMES_MENU)
-if "!HP!"=="3" (call :DOWNLOAD_PACK MFG_ONLY & goto RUNTIMES_MENU)
+if "!HP!"=="1" (call :DOWNLOAD_PACK CORE_PACK & goto RUNTIMES_MENU)
+if "!HP!"=="2" (call :DOWNLOAD_PACK NVIDIA_PACK & goto RUNTIMES_MENU)
+if "!HP!"=="3" (call :DOWNLOAD_PACK NVIDIA_RR & goto RUNTIMES_MENU)
+if "!HP!"=="4" (call :DOWNLOAD_PACK NVIDIA_DLSS5_RTX50 & goto RUNTIMES_MENU)
+if "!HP!"=="5" (call :DOWNLOAD_PACK NVIDIA_DLSS5_OPENNR & goto RUNTIMES_MENU)
+if "!HP!"=="6" (call :DOWNLOAD_PACK NVIDIA_DLSS_INT8 & goto RUNTIMES_MENU)
+if "!HP!"=="7" (call :DOWNLOAD_PACK AMD_PACK & goto RUNTIMES_MENU)
+if "!HP!"=="8" (call :DOWNLOAD_PACK INTEL_PACK & goto RUNTIMES_MENU)
+if "!HP!"=="9" (call :DOWNLOAD_PACK MFG_ONLY & goto RUNTIMES_MENU)
+if /i "!HP!"=="A" (call :DOWNLOAD_PACK ALL_PACK & goto RUNTIMES_MENU)
 if /i "!HP!"=="B" (if exist "%APP_DIR%MFG_STREAMLINE_SETUP.md" start "" notepad "%APP_DIR%MFG_STREAMLINE_SETUP.md")
 goto RUNTIMES_MENU
 
@@ -509,7 +550,7 @@ if "!SDL3_STAT!"=="[MISSING]" (
     set "SDL_DL="
     set /p "SDL_DL=  Download required runtimes now? [Y/N]: "
     if /i "!SDL_DL!"=="Y" (
-        if /i "!GPU_VENDOR!"=="NVIDIA" (call :DOWNLOAD_PACK NVIDIA_PACK) else (call :DOWNLOAD_PACK AMD_PACK)
+        if /i "!GPU_VENDOR!"=="NVIDIA" (call :DOWNLOAD_PACK NVIDIA_PACK) else if /i "!GPU_VENDOR!"=="INTEL" (call :DOWNLOAD_PACK INTEL_PACK) else (call :DOWNLOAD_PACK AMD_PACK)
     ) else (
         goto MAIN_MENU
     )
@@ -583,10 +624,18 @@ set "LARP_PERF_OVERLAY=%OVERLAY_MODE%"
 set "LARP_DLSS_PATH="
 set "LARP_STREAMLINE_DIR="
 set "LARP_FSR_PATH="
+set "LARP_XESS_PATH="
 set "LARP_MFG_UNLOCKER="
 set "LARP_FRAME_GENERATION="
 set "LARP_FRAME_GENERATOR="
 set "LARP_DLSS_PRESET="
+set "LARP_DLSS_INT8="
+set "LARP_DLSS_INT8_FG="
+set "LARP_NO_MODS="
+set "LARP_FRAME_RATE="
+
+if /i "%MOD_MENU%"=="OFF" set "LARP_NO_MODS=1"
+if /i not "%FPS_CAP%"=="ini" set "LARP_FRAME_RATE=%FPS_CAP%"
 
 if /i "%GPU_VENDOR%"=="NVIDIA" (
     if /i "%EFF_PRESET%"=="K" set "LARP_DLSS_PRESET=K"
@@ -599,8 +648,13 @@ if /i "%GPU_VENDOR%"=="NVIDIA" (
             set "LARP_MFG_UNLOCKER=%APP_DIR%MFGUnlocker.dll"
         )
     )
+    if /i not "%DLSS_INT8%"=="off" if exist "%APP_DIR%dlss-int8\dlssg_sm86.dll" (
+        set "LARP_DLSS_INT8=%DLSS_INT8%"
+        if /i "%EFF_UNLOCKER%"=="ON" set "LARP_DLSS_INT8_FG=0"
+    )
 )
 if exist "%APP_DIR%fsr\amd_fidelityfx_loader_dx12.dll" set "LARP_FSR_PATH=%APP_DIR%fsr"
+if exist "%APP_DIR%xess\libxess.dll" set "LARP_XESS_PATH=%APP_DIR%xess"
 
 if /i "%EFF_FG%"=="ini" (
     rem Let settings.ini / F10 control frame_generation and frame_generator
@@ -664,6 +718,9 @@ echo set "DLSS_PRESET=%DLSS_PRESET%"
 echo set "VRS_MODE=%VRS_MODE%"
 echo set "ASYNC_COMPUTE=%ASYNC_COMPUTE%"
 echo set "OVERLAY_MODE=%OVERLAY_MODE%"
+echo set "DLSS_INT8=%DLSS_INT8%"
+echo set "MOD_MENU=%MOD_MENU%"
+echo set "FPS_CAP=%FPS_CAP%"
 ) > "%CFG_FILE%"
 endlocal
 exit /b 0
@@ -686,10 +743,18 @@ if "!ASYNC_COMPUTE!"=="1" (set "ASYNC_LABEL=ON") else (set "ASYNC_LABEL=OFF")
 if exist "%APP_DIR%SDL3.dll" (set "SDL3_STAT=[OK]") else (set "SDL3_STAT=[MISSING]")
 if exist "%APP_DIR%D3D12\D3D12Core.dll" (set "D3D12_STAT=[OK]") else (set "D3D12_STAT=[MISSING]")
 if exist "%APP_DIR%dlss\nvngx_dlss.dll" (set "DLSS_STAT=[OK]") else (set "DLSS_STAT=[MISSING]")
+if exist "%APP_DIR%dlss\nvngx_latewarp.dll" (set "LATEWARP_STAT=[OK]") else (set "LATEWARP_STAT=[MISSING]")
+if exist "%APP_DIR%dlss\nvngx_dlssd.dll" (set "DLSSRR_STAT=[OK]") else (set "DLSSRR_STAT=[MISSING]")
+if exist "%APP_DIR%dlss\nvngx_dlssnr.dll" (set "DLSS5_RTX50_STAT=[OK]") else (set "DLSS5_RTX50_STAT=[MISSING]")
+if exist "%APP_DIR%dlss-nr-compat\nvngx_dlssnr.dll" (set "DLSS5_OPENNR_STAT=[OK]") else (set "DLSS5_OPENNR_STAT=[MISSING]")
+if exist "%APP_DIR%dlss-int8\dlssg_sm86.dll" (set "DLSSINT8_STAT=[OK]") else (set "DLSSINT8_STAT=[MISSING]")
 if exist "%APP_DIR%streamline\sl.interposer.dll" (set "SL_STAT=[OK]") else (set "SL_STAT=[MISSING]")
 if exist "%APP_DIR%streamline\sl.dlss_g.dll" (set "SL_DLSSG_STAT=[OK]") else (set "SL_DLSSG_STAT=[MISSING]")
 if exist "%APP_DIR%mfg\MFGUnlocker.dll" (set "MFG_STAT=[OK]") else if exist "%APP_DIR%MFGUnlocker.dll" (set "MFG_STAT=[OK]") else (set "MFG_STAT=[MISSING]")
 if exist "%APP_DIR%fsr\amd_fidelityfx_loader_dx12.dll" (set "FSR_STAT=[OK]") else (set "FSR_STAT=[MISSING]")
+if exist "%APP_DIR%xess\libxess.dll" (set "XESS_STAT=[OK]") else (set "XESS_STAT=[MISSING]")
+if exist "%APP_DIR%mods\Kerosene.asi" if exist "%APP_DIR%mods\ViceHook.dll" (set "MOD_STAT=[OK]") else (set "MOD_STAT=[MISSING]")
+if not defined MOD_STAT set "MOD_STAT=[MISSING]"
 set "HAGS_STAT=[WARN] Disabled"
 for /f "tokens=3" %%A in ('reg query "HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" /v HwSchMode ^<nul 2^>nul') do (
     if /i "%%A"=="0x2" set "HAGS_STAT=[OK] Enabled"
@@ -899,6 +964,47 @@ if ($action -eq 'DOWNLOAD') {
                 (New-PackFile 'LICENSE.txt' 'D4216E39EBEF5F9B50A6712EBB37BEEB5379862A67733A9999C651F21592AAF0' 'LICENSE.txt')
             )
         }
+        DLSSLATEWARP = @{
+            Folder = 'dlss'; Base = 'https://github.com/skuza-oss/vodka-runtimes/releases/download/latewarp-310.7'
+            Files = @(
+                (New-PackFile 'nvngx_latewarp.dll' '4CD075C1602458F731480DB39C8C84965FB15C36E77C5ECC3304A6C199A893D2' 'nvngx_latewarp.dll')
+            )
+        }
+        DLSSRR = @{
+            Folder = 'dlss'; Base = $dlssBase
+            Files = @(
+                (New-PackFile 'nvngx_dlssd.dll' 'B49435AE346F227FEAFE7BBE937D88277EA0EE7323975EC06488F377FDB46CEE' 'lib/Windows_x86_64/rel/nvngx_dlssd.dll')
+            )
+        }
+        DLSS5_RTX50 = @{
+            Folder = 'dlss'; Archive = 'https://github.com/ShyVortex/dlss-unlocked/releases/download/NR-v0.10.11/dlss-unlocked-standalone-NR-v0.10.11.zip'
+            ArcSha = 'CCDAEED76F8A1CF4247909B11635B79AA23A727012A7BAF867C8B4796F7488E4'
+            Files = @(
+                (New-PackFile 'nvngx_dlssnr.dll' '2BC19BC09A7B89DD44F73E2AC0108FCC586E2154BDD0830F242F4F040E28789F' 'OptiScaler/streamline/nvngx_dlssnr.dll')
+            )
+        }
+        DLSS5_OPENNR = @{
+            Folder = 'dlss-nr-compat'; Archive = 'https://github.com/ShyVortex/dlss-unlocked/releases/download/NR-v0.10.11/dlss-unlocked-standalone-NR-v0.10.11.zip'
+            ArcSha = 'CCDAEED76F8A1CF4247909B11635B79AA23A727012A7BAF867C8B4796F7488E4'
+            Files = @(
+                (New-PackFile 'nvngx_dlssnr.dll' 'CDFA6C1EC784867182164C7836F324F087B5C9F374D0C9FE46F54999FEABF3ED' 'nvngx_dlssnr.dll')
+            )
+        }
+        DLSSINT8 = @{
+            Folder = 'dlss-int8'; Archive = 'https://github.com/sdli1995/dlssg_for_sm86/releases/download/0.4.3-bugfix2/dlssg-release-0.4.3-bugfix2-x64.zip'
+            ArcSha = '032735C063D372D52961CA4583D449FA2F800BE74D5D6373DA3EE9B574BC0860'
+            Files = @(
+                (New-PackFile 'dlssg_sm86.dll' '898190FE1521027CD6B3A2A881A2558A993BE7DBF9C94EC90C6128E36F634A56' 'version.dll'),
+                (New-PackFile 'dlssg_sm86/backend/sm86_backend.dll' '2E73FF16DB16CF75BD9AECFDBE918520C112DB4595572602BAB0BE311E472FDB' 'dlssg_sm86/backend/sm86_backend.dll'),
+                (New-PackFile 'dlssg_sm86/kernels/fg_kernels.dll' '1B98A185873EDEFBFAC0FBC2874B1DA85289B84C963D340F87C7CC5E7EAFF7B3' 'dlssg_sm86/kernels/fg_kernels.dll'),
+                (New-PackFile 'dlssg_sm86/runtime/nvngx_dlssg.dll' 'CADEE1AA6DB3907BABDC3285DA2AEBC4553D92B89C38BA3EAE8ABD8BBA1BEA72' 'dlssg_sm86/runtime/nvngx_dlssg.dll'),
+                (New-PackFile 'dlssg_sm86/sr/nvngx_dlss.dll' '858CCFF96360C3098DB9264CD6F13D04A027E09B6CE7AD5BBC297570E824B4F2' 'dlssg_sm86/sr/nvngx_dlss.dll'),
+                (New-PackFile 'dlssg_sm86/sr/sr_kernels.dll' 'DA77FB2EE39137145545511B68A179C85942B32615DDC615DCC4807A9C48801C' 'dlssg_sm86/sr/sr_kernels.dll'),
+                (New-PackFile 'dlssg_sm86/rr/nvngx_dlssd.dll' '8BE37E0DA7A04852A84E45315F7D231CA59A3C3C71F6B4EA9680E883966B3CBF' 'dlssg_sm86/rr/nvngx_dlssd.dll'),
+                (New-PackFile 'dlssg_sm86/rr/rr_kernels.dll' '66450C1E516C8341323ADB95EB4B872B8165EE6BEC0EDC0C7919368C94D4CC7A' 'dlssg_sm86/rr/rr_kernels.dll'),
+                (New-PackFile 'THIRD_PARTY_NOTICES.txt' '4963071AAD4988B4B2323A35EB36AE0FBB23FABA3D50BE03CF0D85313F5206B9' 'THIRD_PARTY_NOTICES.txt')
+            )
+        }
         Streamline = @{
             Folder = 'streamline'; Archive = 'https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip'
             ArcSha = '32041E51DB0CAB709A271B72A352281B690C2ABBD669A827809401A5DD23956B'
@@ -935,12 +1041,29 @@ if ($action -eq 'DOWNLOAD') {
                 (New-PackFile 'SDL3.dll' '66844F10251CC1C10619ED5D8E4E3224F564900EE6D69BA87D63DE782ADDAE40' 'SDL3.dll')
             )
         }
+        XESS = @{
+            Folder = 'xess'; Archive = 'https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip'
+            ArcSha = '88B8A373F30E33F3558A77A93E634F11B8132FC3047EA1A8EDEEAD32B8471990'
+            Files = @(
+                (New-PackFile 'libxess.dll' '251659DD84A3E84DE67C886A4186E01F3ECA49B00641906FE38BB6B807E5D5B7' 'bin/libxess.dll'),
+                (New-PackFile 'libxess_fg.dll' 'EC5E0C65E075570C6EDE72618BB666D0BE0C2E10B2EA9762C0FE8CB8E375AB27' 'bin/libxess_fg.dll'),
+                (New-PackFile 'libxell.dll' 'D2030DCD694FDA8F2EC7E044B13E6DB8F0B56D4BA9113A5EFAD334E3F3DED8C7' 'bin/libxell.dll'),
+                (New-PackFile 'LICENSE.txt' '784BE42C39A4A4D03CF85D88E15E59D75828FCA773CE45B8DBFFFBD7EAF208DF' 'LICENSE.txt')
+            )
+        }
     }
     $sel = switch ($arg1) {
-        'NVIDIA_PACK' { @('D3D12','DLSS','Streamline','MFG','SDL3') }
-        'AMD_PACK'    { @('D3D12','FSR','SDL3') }
-        'MFG_ONLY'    { @('MFG') }
-        default       { throw "Unknown runtime pack: $arg1" }
+        'CORE_PACK'           { @('D3D12','SDL3') }
+        'NVIDIA_PACK'         { @('D3D12','DLSS','DLSSLATEWARP','Streamline','MFG','SDL3') }
+        'NVIDIA_RR'           { @('DLSSRR') }
+        'NVIDIA_DLSS5_RTX50'  { @('DLSS5_RTX50') }
+        'NVIDIA_DLSS5_OPENNR' { @('DLSS5_OPENNR') }
+        'NVIDIA_DLSS_INT8'    { @('DLSSINT8') }
+        'AMD_PACK'            { @('D3D12','FSR','SDL3') }
+        'INTEL_PACK'          { @('D3D12','XESS','SDL3') }
+        'MFG_ONLY'            { @('MFG') }
+        'ALL_PACK'            { @('D3D12','DLSS','DLSSLATEWARP','Streamline','MFG','FSR','XESS','SDL3') }
+        default               { throw "Unknown runtime pack: $arg1" }
     }
     foreach ($name in $sel) {
         $p = $packs[$name]
@@ -964,7 +1087,7 @@ if ($action -eq 'DOWNLOAD') {
                 $zip = [IO.Compression.ZipFile]::OpenRead($arcPath)
             }
             foreach ($f in $need) {
-                $staged = Join-Path $stage $f.Name
+                $staged = Join-Path $stage ([IO.Path]::GetFileName($f.Name))
                 if ($zip) {
                     $entry = $zip.GetEntry($f.Src)
                     if (-not $entry) { throw "$name archive missing $($f.Src)" }
@@ -974,7 +1097,10 @@ if ($action -eq 'DOWNLOAD') {
                 }
                 $actualFile = Get-Sha256 $staged
                 if ($actualFile -ne $f.Sha) { throw "$name file $($f.Name) SHA-256 mismatch ($actualFile vs $($f.Sha))" }
-                Copy-Item -LiteralPath $staged -Destination (Join-Path $destDir $f.Name) -Force
+                $dstFile = Join-Path $destDir $f.Name
+                $dstParent = Split-Path -Parent $dstFile
+                if (-not (Test-Path -LiteralPath $dstParent)) { New-Item -ItemType Directory -Path $dstParent -Force | Out-Null }
+                Copy-Item -LiteralPath $staged -Destination $dstFile -Force
                 Write-Host "  Installed $($f.Name) (SHA-256 verified)"
             }
         } finally {

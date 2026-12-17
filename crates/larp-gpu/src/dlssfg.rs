@@ -104,8 +104,11 @@ const INPUT_REST: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_
 /// between the lists that use them: the two they are shown from, a copy
 /// where a picture has the window's size and nothing lies over it, a draw
 /// where not.
-const PICTURE_REST: D3D12_RESOURCE_STATES =
-    D3D12_RESOURCE_STATES(D3D12_RESOURCE_STATE_COPY_SOURCE.0 | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE.0);
+const PICTURE_REST: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATES(
+    D3D12_RESOURCE_STATE_COPY_SOURCE.0
+        | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE.0
+        | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0,
+);
 
 /// The state our copies of the planes over the picture are in between the
 /// lists that use them: the one they are drawn from.
@@ -717,6 +720,9 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
         return;
     };
     use crate::barriers::{ACCESS_COPY_SOURCE, ACCESS_SHADER_RESOURCE, around, holds, record_textures};
+    // Ensure deferred upscaler / producer barriers on depth and motion vectors are settled
+    // before reading their current layouts and queuing copy transitions.
+    list.flush_pending_barriers();
     let (mut read, mut restore) = (Vec::new(), Vec::new());
     let distinct_vectors = (depth.texture != vectors.texture).then_some(&vectors);
     for source in std::iter::once(&depth).chain(distinct_vectors) {

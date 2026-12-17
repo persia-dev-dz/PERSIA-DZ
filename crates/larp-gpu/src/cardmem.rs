@@ -177,12 +177,13 @@ pub(crate) fn shared_spill_bytes() -> u64 {
 }
 
 /// Returns `true` when `PERSIA_6GB_16GB` is active and either local VRAM is at/past
-/// its 450 MiB headroom target or `shared` system-RAM spillover exceeds 192 MiB.
+/// its 450 MiB headroom target, OS DXGI budget pressure event/88% threshold fired,
+/// or `shared` system-RAM spillover exceeds 192 MiB.
 pub(crate) fn persia_pressured() -> bool {
     if !crate::profile::is_persia() {
         return false;
     }
-    if shared_spill_bytes() > PERSIA_SHARED_PRESSURE_BYTES {
+    if shared_spill_bytes() > PERSIA_SHARED_PRESSURE_BYTES || crate::vram_budget::check_pressure_event() {
         return true;
     }
     figures().is_some_and(|f| f.budget != 0 && f.used >= f.target())
@@ -235,6 +236,7 @@ pub(crate) fn fresh_figures() -> Option<Figures> {
     let asked = ASKED.load(Relaxed);
     crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, _nl_budget, non_local]| {
         SHARED_USED.store(non_local, Relaxed);
+        crate::frame_pacer::record_vram_bytes(used, system, non_local);
         Figures {
             budget: if asked == 0 { system } else { system.min(asked) },
             system,

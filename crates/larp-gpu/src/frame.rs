@@ -44,8 +44,8 @@ fn sleep_spin_split(wait: Duration) -> (Duration, Duration) {
     }
 }
 
-/// Hybrid sleep + `SPIN_MARGIN` spin tail wait; returns immediately when
-/// `wait` is zero.
+/// Hybrid sleep + `SPIN_MARGIN` spin tail wait wrapped in Windows 1 ms timer
+/// resolution (`timeBeginPeriod(1)`); returns immediately when `wait` is zero.
 fn sleep_then_spin(wait: Duration) {
     if wait.is_zero() {
         return;
@@ -54,6 +54,7 @@ fn sleep_then_spin(wait: Duration) {
         return;
     };
     let (coarse, _) = sleep_spin_split(wait);
+    let _period = (!coarse.is_zero()).then(|| crate::frame_pacer::TimerPeriodGuard::enter(1)).flatten();
     if !coarse.is_zero() {
         std::thread::sleep(coarse);
     }
@@ -89,17 +90,20 @@ static FRAME: AtomicU64 = AtomicU64::new(0);
 
 /// Remember the effective setting at boot without starting the title's clock.
 pub fn configure_fps(fps: Option<u32>) {
+    crate::frame_pacer::set_configured_fps(fps);
     clock().configured_fps = fps;
 }
 
 /// Apply a live F10 cap immediately, including the title's commit window.
 pub fn apply_live_fps(fps: Option<u32>) {
+    crate::frame_pacer::set_configured_fps(fps);
     clock().apply(fps, None, current());
 }
 
 /// Returning to the title's own value still needs the brief commit
 /// protection, but must not leave a configured cap behind.
 pub fn restore_title_fps(fps: Option<u32>) {
+    crate::frame_pacer::set_configured_fps(fps);
     clock().apply(None, fps, current());
 }
 

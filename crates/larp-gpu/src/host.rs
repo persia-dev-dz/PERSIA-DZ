@@ -2450,6 +2450,9 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
             );
         }
         tracing::info!("host device: D3D12 device made");
+        if let Some(ref adapter_ref) = adapter {
+            crate::vram_budget::try_init_monitor(adapter_ref);
+        }
         // Before anything else has a static sampler (larpcity/larp #1858 + #3431).
         crate::pipeline::samplers::prime(&device);
         Ok(Host {
@@ -15415,7 +15418,15 @@ static TEARING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// The swap chain's flags, at its making and at every resize (which must
 /// name them again).
 fn swap_chain_flags() -> DXGI_SWAP_CHAIN_FLAG {
-    if TEARING.load(Ordering::Relaxed) { DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING } else { DXGI_SWAP_CHAIN_FLAG(0) }
+    let mut flags = if TEARING.load(Ordering::Relaxed) {
+        DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING.0
+    } else {
+        0
+    };
+    if crate::frame_pacer::is_swapchain_waitable() {
+        flags |= DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0;
+    }
+    DXGI_SWAP_CHAIN_FLAG(flags)
 }
 
 /// The flags of a present at interval 0 ([`TEARING`]).
@@ -15463,6 +15474,10 @@ fn resolve_present_params(
             } else {
                 (1, DXGI_PRESENT(0))
             };
+        }
+        // Keep PERSIA flip presentation tear-free when Frame Generation is active unless LARP_PERSIA_TEARING=1.
+        if persia && !persia_tearing {
+            return (0, DXGI_PRESENT(0));
         }
         return (0, if dxgi_tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) });
     }
@@ -15516,6 +15531,9 @@ struct Presenter {
     ahead: Vec<(HostList, u64)>,
     hwnd: HWND,
     meter: Meter,
+    waitable: Option<crate::frame_pacer::WaitableHandle>,
+    gpu_timer: Option<crate::frame_pacer::GpuFrameTimer>,
+    last_present: std::time::Instant,
 }
 
 /// The profiler's plots (`larp_tracy`), at each present: the frame's
@@ -16306,8 +16324,18 @@ impl Host {
         let dlssfg_presented = !xefg && crate::dlssfg::present(self, &p.swap_chain, shown, &laid, size, size, format, read_now);
         note_hitch_us(HITCH_DLSSFG, dlssfg_t0.elapsed().as_micros() as u64);
         if dlssfg_presented {
+            crate::frame_pacer::record_cpu_frame_us(p.last_present.elapsed().as_micros() as u64);
+            p.last_present = std::time::Instant::now();
             p.meter.frame(p.hwnd);
             return Some(false);
+        }
+        if !xefg
+            && let Some(waitable) = p.waitable.as_ref()
+        {
+            waitable.wait(34);
+        }
+        if let Some(us) = p.gpu_timer.as_ref().and_then(|t| t.try_read_us()) {
+            crate::frame_pacer::record_gpu_frame_us(us);
         }
         // SAFETY: our swap chain, list and a live source texture.
         unsafe {
@@ -16341,6 +16369,9 @@ impl Host {
             }
             copy.note_gpu_work();
             let list = &copy.list;
+            if let Some(timer) = p.gpu_timer.as_mut() {
+                timer.record_start(list);
+            }
             // Its card time under its own name; it goes with the
             // submission made of it below (`crate::cardzones::layer`).
             crate::cardzones::layer(list, false, "layer: the present's copy");
@@ -16431,6 +16462,9 @@ impl Host {
                 list.ResourceBarrier(&[transition(&back, state, D3D12_RESOURCE_STATE_PRESENT)]);
             }
             crate::cardzones::layer_close(list);
+            if let Some(timer) = p.gpu_timer.as_mut() {
+                timer.record_end(list);
+            }
             copy.close();
             let flown = match slot {
                 Some(i) => {
@@ -16472,6 +16506,8 @@ impl Host {
                     present_ahead(flown, air, called.elapsed());
                 }
             }
+            crate::frame_pacer::record_cpu_frame_us(p.last_present.elapsed().as_micros() as u64);
+            p.last_present = std::time::Instant::now();
             p.meter.frame(p.hwnd);
             #[cfg(feature = "diagnostics")]
             return Some(probe.is_some_and(|b| crate::capture::black(&b)));
@@ -16546,6 +16582,7 @@ impl Host {
                 !no_tearing && !oversized && asked.is_ok() && tearing.as_bool(),
                 Ordering::Relaxed,
             );
+            crate::frame_pacer::mark_swapchain_waitable(crate::frame_pacer::waitable_swapchain_enabled());
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: width,
                 Height: height,
@@ -16617,11 +16654,22 @@ impl Host {
             }
             let copy = self.new_list()?;
             copy.close();
+            let waitable = if crate::frame_pacer::is_swapchain_waitable() {
+                crate::frame_pacer::WaitableHandle::from_swapchain(&swap_chain, 1)
+            } else {
+                None
+            };
+            let gpu_timer = crate::frame_pacer::GpuFrameTimer::new(
+                &self.device,
+                &self.queues[crate::queues::GRAPHICS],
+            )
+            .ok();
             tracing::info!(
                 width,
                 height,
                 format = format.0,
                 tearing = TEARING.load(Ordering::Relaxed),
+                waitable = waitable.is_some(),
                 vsync = vsync_requested(),
                 sync_interval = present_params().0,
                 "swap chain: presenting to a window"
@@ -16636,6 +16684,9 @@ impl Host {
                 ahead: Vec::new(),
                 hwnd,
                 meter: Meter::new(),
+                waitable,
+                gpu_timer,
+                last_present: std::time::Instant::now(),
             })
         }
     }
@@ -19447,9 +19498,13 @@ mod borderless_tests {
             resolve_present_params(false, true, true, false, true, false),
             (0, DXGI_PRESENT_ALLOW_TEARING)
         );
-        // Active FG / MFG x3 hands pacing to Streamline/MFG without forcing Present(1, 0).
+        // Active FG / MFG hands pacing to Streamline/MFG while staying tear-free unless LARP_PERSIA_TEARING=1.
         assert_eq!(
             resolve_present_params(false, true, false, true, true, false),
+            (0, DXGI_PRESENT(0))
+        );
+        assert_eq!(
+            resolve_present_params(false, true, true, true, true, false),
             (0, DXGI_PRESENT_ALLOW_TEARING)
         );
         assert_eq!(resolve_present_params(false, true, false, true, false, false), (0, DXGI_PRESENT(0)));

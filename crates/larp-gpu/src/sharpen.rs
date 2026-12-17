@@ -676,6 +676,7 @@ pub(crate) fn record_from(
     crate::cardzones::own(list, zone_name);
     #[cfg(feature = "diagnostics")]
     list.note_op(|| format!("{} sharpening (ours): zero-copy sharpen from DLSS scratch into output", mode.label()));
+    list.flush_pending_barriers();
     let l = &list.list;
     // SAFETY: an open list; slots of our heap; `src` kept alive on the list and
     // `output` live; our heap, root signature and pipeline live for the process.

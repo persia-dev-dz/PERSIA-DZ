@@ -1,0 +1,359 @@
+//! Hybrid frame pacer, waitable swap-chain latency guard, per-frame GPU timestamp tracker,
+//! and lightweight benchmark JSON telemetry snapshot (`LARP_BENCHMARK_JSON`).
+
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Graphics::Direct3D12::*;
+use windows::Win32::Graphics::Dxgi::*;
+use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
+use windows::Win32::System::Threading::WaitForSingleObject;
+
+/// Maximum WaitForSingleObject timeout for the waitable swap-chain handle (ms),
+/// bounded so focus switches, device resets, or shutdown never deadlock.
+const WAITABLE_TIMEOUT_MS: u32 = 34;
+
+static WAITABLE_SWAPCHAIN: AtomicBool = AtomicBool::new(false);
+static CONFIGURED_FPS: AtomicU32 = AtomicU32::new(0);
+static LAST_GPU_US: AtomicU64 = AtomicU64::new(0);
+static LAST_CPU_US: AtomicU64 = AtomicU64::new(0);
+static VRAM_USED_BYTES: AtomicU64 = AtomicU64::new(0);
+static VRAM_BUDGET_BYTES: AtomicU64 = AtomicU64::new(0);
+static VRAM_SHARED_BYTES: AtomicU64 = AtomicU64::new(0);
+static LAST_JSON_WRITE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// RAII guard for Windows 1 ms multimedia timer granularity during frame pacing sleeps.
+pub(crate) struct TimerPeriodGuard(u32);
+
+impl TimerPeriodGuard {
+    /// Requests `period_ms` timer granularity (1 ms when pacing). Falls back silently if
+    /// the OS declines.
+    pub(crate) fn enter(period_ms: u32) -> Option<Self> {
+        let period_ms = period_ms.max(1);
+        // SAFETY: paired with `timeEndPeriod` on Drop with the same `period_ms`.
+        let rc = unsafe { timeBeginPeriod(period_ms) };
+        (rc == 0).then_some(Self(period_ms))
+    }
+}
+
+impl Drop for TimerPeriodGuard {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` was successfully acquired in `TimerPeriodGuard::enter`.
+        unsafe {
+            let _ = timeEndPeriod(self.0);
+        }
+    }
+}
+
+/// Evaluates whether waitable swap-chain latency=1 queuing should be enabled.
+pub(crate) fn parse_waitable_flag(raw: Option<&str>, persia: bool, external_fg_swapchain: bool) -> bool {
+    if external_fg_swapchain {
+        return false;
+    }
+    match raw.map(str::trim) {
+        Some("1" | "on" | "true" | "ON" | "TRUE") => true,
+        Some("0" | "off" | "false" | "OFF" | "FALSE") => false,
+        _ => persia,
+    }
+}
+
+/// Process-wide policy for `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT`.
+pub(crate) fn waitable_swapchain_enabled() -> bool {
+    static RAW: OnceLock<Option<String>> = OnceLock::new();
+    let raw = RAW.get_or_init(|| std::env::var("LARP_WAITABLE_SWAPCHAIN").ok());
+    let external_fg = crate::xefg::on() || crate::streamline::active();
+    parse_waitable_flag(raw.as_deref(), crate::profile::is_persia(), external_fg)
+}
+
+pub(crate) fn mark_swapchain_waitable(waitable: bool) {
+    WAITABLE_SWAPCHAIN.store(waitable, Ordering::Release);
+}
+
+pub(crate) fn is_swapchain_waitable() -> bool {
+    WAITABLE_SWAPCHAIN.load(Ordering::Acquire)
+}
+
+/// Converts optional FPS cap (`off` / `30` / `40` / `60`, etc.) to target frame duration.
+pub(crate) fn target_frame_time(fps: Option<u32>) -> Option<Duration> {
+    let fps = fps.filter(|&f| f > 0)?;
+    let us = (1_000_000u64 + u64::from(fps) / 2) / u64::from(fps);
+    Some(Duration::from_micros(us))
+}
+
+pub(crate) fn set_configured_fps(fps: Option<u32>) {
+    CONFIGURED_FPS.store(fps.unwrap_or(0), Ordering::Relaxed);
+}
+
+pub(crate) fn record_gpu_frame_us(us: u64) {
+    if us > 0 && us < 2_000_000 {
+        LAST_GPU_US.store(us, Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn record_cpu_frame_us(us: u64) {
+    if us > 0 && us < 2_000_000 {
+        LAST_CPU_US.store(us, Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn record_vram_bytes(used: u64, budget: u64, shared: u64) {
+    VRAM_USED_BYTES.store(used, Ordering::Relaxed);
+    VRAM_BUDGET_BYTES.store(budget, Ordering::Relaxed);
+    VRAM_SHARED_BYTES.store(shared, Ordering::Relaxed);
+}
+
+/// Live telemetry snapshot surfaced to the F9/F10 overlay and optional benchmark JSON.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameTelemetrySnapshot {
+    pub target_fps: u32,
+    pub cpu_ms: f64,
+    pub gpu_ms: f64,
+    pub vram_used_mb: u64,
+    pub vram_budget_mb: u64,
+    pub shared_mb: u64,
+}
+
+pub(crate) fn snapshot() -> FrameTelemetrySnapshot {
+    FrameTelemetrySnapshot {
+        target_fps: CONFIGURED_FPS.load(Ordering::Relaxed),
+        cpu_ms: LAST_CPU_US.load(Ordering::Relaxed) as f64 / 1000.0,
+        gpu_ms: LAST_GPU_US.load(Ordering::Relaxed) as f64 / 1000.0,
+        vram_used_mb: VRAM_USED_BYTES.load(Ordering::Relaxed) >> 20,
+        vram_budget_mb: VRAM_BUDGET_BYTES.load(Ordering::Relaxed) >> 20,
+        shared_mb: VRAM_SHARED_BYTES.load(Ordering::Relaxed) >> 20,
+    }
+}
+
+/// Owned waitable handle acquired from `IDXGISwapChain3::GetFrameLatencyWaitableObject`.
+pub(crate) struct WaitableHandle(HANDLE);
+
+// SAFETY: Win32 event/waitable synchronization handles are safe to send and share across threads.
+unsafe impl Send for WaitableHandle {}
+// SAFETY: same.
+unsafe impl Sync for WaitableHandle {}
+
+impl WaitableHandle {
+    pub(crate) fn from_swapchain(swap_chain: &IDXGISwapChain3, max_latency: u32) -> Option<Self> {
+        // SAFETY: valid flip-model waitable swap-chain.
+        unsafe {
+            swap_chain.SetMaximumFrameLatency(max_latency.max(1)).ok()?;
+            let handle = swap_chain.GetFrameLatencyWaitableObject();
+            if handle.is_invalid() || handle.0.is_null() {
+                None
+            } else {
+                Some(Self(handle))
+            }
+        }
+    }
+
+    pub(crate) fn wait(&self, timeout_ms: u32) {
+        // SAFETY: `self.0` is a valid waitable swap-chain handle owned until Drop.
+        unsafe {
+            let _ = WaitForSingleObject(self.0, timeout_ms.min(WAITABLE_TIMEOUT_MS));
+        }
+    }
+}
+
+impl Drop for WaitableHandle {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is valid and owned by this wrapper.
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+/// Dedicated present-list GPU timestamp pair (`start`, `end`) resolved into a 16-byte readback buffer.
+pub(crate) struct GpuFrameTimer {
+    query_heap: ID3D12QueryHeap,
+    readback_buffer: ID3D12Resource,
+    frequency: u64,
+    armed: bool,
+}
+
+// SAFETY: D3D12 interfaces are free-threaded.
+unsafe impl Send for GpuFrameTimer {}
+// SAFETY: same.
+unsafe impl Sync for GpuFrameTimer {}
+
+impl GpuFrameTimer {
+    pub(crate) fn new(device: &ID3D12Device, queue: &ID3D12CommandQueue) -> windows::core::Result<Self> {
+        // SAFETY: live graphics queue.
+        let frequency = unsafe { queue.GetTimestampFrequency()? };
+        let heap_desc = D3D12_QUERY_HEAP_DESC {
+            Type: D3D12_QUERY_HEAP_TYPE_TIMESTAMP,
+            Count: 2,
+            NodeMask: 0,
+        };
+        let mut query_heap: Option<ID3D12QueryHeap> = None;
+        // SAFETY: valid device.
+        unsafe { device.CreateQueryHeap(&heap_desc, &mut query_heap)? };
+        let query_heap = query_heap.ok_or_else(|| windows::core::Error::from_hresult(windows::core::HRESULT(-1)))?;
+        let readback_props = D3D12_HEAP_PROPERTIES {
+            Type: D3D12_HEAP_TYPE_READBACK,
+            ..Default::default()
+        };
+        let readback_desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Width: 16,
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            ..Default::default()
+        };
+        let mut readback_buffer: Option<ID3D12Resource> = None;
+        // SAFETY: plain 16-byte readback buffer for 2 timestamp qwords.
+        unsafe {
+            device.CreateCommittedResource(
+                &readback_props,
+                D3D12_HEAP_FLAG_NONE,
+                &readback_desc,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+                None,
+                &mut readback_buffer,
+            )?;
+        }
+        let readback_buffer = readback_buffer.ok_or_else(|| windows::core::Error::from_hresult(windows::core::HRESULT(-1)))?;
+        Ok(Self {
+            query_heap,
+            readback_buffer,
+            frequency: frequency.max(1),
+            armed: false,
+        })
+    }
+
+    pub(crate) fn record_start(&mut self, cmd_list: &ID3D12GraphicsCommandList) {
+        // SAFETY: open graphics command list with live query heap.
+        unsafe {
+            cmd_list.EndQuery(&self.query_heap, D3D12_QUERY_TYPE_TIMESTAMP, 0);
+        }
+    }
+
+    pub(crate) fn record_end(&mut self, cmd_list: &ID3D12GraphicsCommandList) {
+        // SAFETY: open graphics command list; resolves 2 timestamps into 16-byte readback buffer.
+        unsafe {
+            cmd_list.EndQuery(&self.query_heap, D3D12_QUERY_TYPE_TIMESTAMP, 1);
+            cmd_list.ResolveQueryData(
+                &self.query_heap,
+                D3D12_QUERY_TYPE_TIMESTAMP,
+                0,
+                2,
+                &self.readback_buffer,
+                0,
+            );
+        }
+        self.armed = true;
+    }
+
+    /// Reads the previous retired present-list timestamp span in microseconds.
+    pub(crate) fn try_read_us(&self) -> Option<u64> {
+        if !self.armed {
+            return None;
+        }
+        // SAFETY: 16-byte readback buffer resolved on a prior frame.
+        unsafe {
+            let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+            let range = D3D12_RANGE { Begin: 0, End: 16 };
+            self.readback_buffer.Map(0, Some(&range), Some(&mut ptr)).ok()?;
+            let qwords = std::slice::from_raw_parts(ptr.cast::<u64>(), 2);
+            let start = qwords[0];
+            let end = qwords[1];
+            let empty = D3D12_RANGE { Begin: 0, End: 0 };
+            self.readback_buffer.Unmap(0, Some(&empty));
+            (end > start).then(|| {
+                ((u128::from(end - start) * 1_000_000) / u128::from(self.frequency)) as u64
+            })
+        }
+    }
+}
+
+fn benchmark_json_path() -> Option<&'static std::path::PathBuf> {
+    static PATH: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    PATH.get_or_init(|| {
+        std::env::var_os("LARP_BENCHMARK_JSON")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+    })
+    .as_ref()
+}
+
+pub(crate) fn format_benchmark_json(s: &FrameTelemetrySnapshot) -> String {
+    format!(
+        "{{\n  \"target_fps\": {},\n  \"cpu_ms\": {:.3},\n  \"gpu_ms\": {:.3},\n  \"vram_used_mb\": {},\n  \"vram_budget_mb\": {},\n  \"shared_mb\": {}\n}}\n",
+        s.target_fps, s.cpu_ms, s.gpu_ms, s.vram_used_mb, s.vram_budget_mb, s.shared_mb
+    )
+}
+
+/// Writes an atomic telemetry JSON snapshot at most once per second when `LARP_BENCHMARK_JSON` is set.
+pub(crate) fn maybe_write_benchmark_json() {
+    let Some(path) = benchmark_json_path() else {
+        return;
+    };
+    {
+        let mut last = LAST_JSON_WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        if last.is_some_and(|t| now.duration_since(t) < Duration::from_secs(1)) {
+            return;
+        }
+        *last = Some(now);
+    }
+    let json = format_benchmark_json(&snapshot());
+    if let Some(parent) = path.parent() && !parent.as_os_str().is_empty() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, json.as_bytes()).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waitable_flag_honors_fg_and_persia_defaults() {
+        assert!(!parse_waitable_flag(None, false, false));
+        assert!(parse_waitable_flag(None, true, false));
+        assert!(!parse_waitable_flag(Some("0"), true, false));
+        assert!(parse_waitable_flag(Some("1"), false, false));
+        // Streamline or XeSS-FG owns its own swap-chain pacing: always disabled.
+        assert!(!parse_waitable_flag(Some("1"), true, true));
+    }
+
+    #[test]
+    fn target_frame_time_supports_off_30_40_60() {
+        assert_eq!(target_frame_time(None), None);
+        assert_eq!(target_frame_time(Some(0)), None);
+        assert_eq!(target_frame_time(Some(30)), Some(Duration::from_micros(33_333)));
+        assert_eq!(target_frame_time(Some(40)), Some(Duration::from_micros(25_000)));
+        assert_eq!(target_frame_time(Some(60)), Some(Duration::from_micros(16_667)));
+    }
+
+    #[test]
+    fn benchmark_json_formats_cleanly() {
+        let snap = FrameTelemetrySnapshot {
+            target_fps: 30,
+            cpu_ms: 8.45,
+            gpu_ms: 28.125,
+            vram_used_mb: 4410,
+            vram_budget_mb: 5234,
+            shared_mb: 120,
+        };
+        let out = format_benchmark_json(&snap);
+        assert!(out.contains("\"target_fps\": 30"));
+        assert!(out.contains("\"cpu_ms\": 8.450"));
+        assert!(out.contains("\"gpu_ms\": 28.125"));
+        assert!(out.contains("\"vram_used_mb\": 4410"));
+        assert!(out.contains("\"vram_budget_mb\": 5234"));
+    }
+
+    #[test]
+    fn timer_period_guard_enters_and_drops_cleanly() {
+        let _guard = TimerPeriodGuard::enter(1);
+    }
+}

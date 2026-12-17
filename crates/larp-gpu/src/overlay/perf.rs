@@ -799,6 +799,20 @@ mod sampler {
             if !busy.is_nan() {
                 rows.push(line("GPU", format!("{busy:.0}%  {copied:.0} MB/frame"), Tone::Value));
             }
+            let pace_snap = crate::frame_pacer::snapshot();
+            if pace_snap.cpu_ms > 0.0 || pace_snap.gpu_ms > 0.0 {
+                let cap = if pace_snap.target_fps > 0 {
+                    format!("@{} ", pace_snap.target_fps)
+                } else {
+                    String::new()
+                };
+                rows.push(line(
+                    "pacer",
+                    format!("{cap}C:{:.1} G:{:.1}ms", pace_snap.cpu_ms, pace_snap.gpu_ms),
+                    Tone::Value,
+                ));
+            }
+            crate::frame_pacer::maybe_write_benchmark_json();
             // The processors: this process's share of all of them, and the
             // whole PC's (near 100% the PC is the limit, not the card).
             if let Some((own, pc, busiest)) = super::cpu_percent() {

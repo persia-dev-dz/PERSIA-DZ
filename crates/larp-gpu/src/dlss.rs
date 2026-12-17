@@ -1671,7 +1671,7 @@ fn set_eval_common(
     map.set_u32(c"DLSS.Render.Subrect.Dimensions.Height", render[1]);
     map.set_f32(c"DLSS.Pre.Exposure", sanitize_pre_exposure(pre_exposure));
     map.set_f32(c"DLSS.Exposure.Scale", 1.0);
-    map.set_f32(c"FrameTimeDeltaInMsec", frame_ms);
+    map.set_f32(c"FrameTimeDeltaInMsec", sanitize_frame_ms(frame_ms));
 }
 
 /// The title's pre-exposure where DLSS can use it (finite and above 0),
@@ -1679,6 +1679,12 @@ fn set_eval_common(
 /// the picture DLSS hands back.
 fn sanitize_pre_exposure(pre_exposure: f32) -> f32 {
     if pre_exposure.is_finite() && pre_exposure > 0.0 { pre_exposure } else { 1.0 }
+}
+
+/// Clamps frame delta into a finite positive millisecond interval so DLSS temporal
+/// history and auto-exposure never decay on zero or NaN frame deltas.
+fn sanitize_frame_ms(frame_ms: f32) -> f32 {
+    if frame_ms.is_finite() && frame_ms > 0.0 { frame_ms.min(500.0) } else { 16.666_7 }
 }
 
 /// A title resource's host copy, made readable as a draw's shader view is
@@ -2179,7 +2185,7 @@ pub(crate) fn report(frames: f64) {
 mod tests {
     use super::{
         Console, DLSS, FSR, OWN, QUALITY, XESS, feature_request, scaled_size, native_allowed, perf_quality,
-        resolved_scale, sanitize_pre_exposure,
+        resolved_scale, sanitize_frame_ms, sanitize_pre_exposure,
     };
 
     #[test]
@@ -2464,6 +2470,10 @@ mod tests {
         assert_eq!(sanitize_pre_exposure(f32::MIN_POSITIVE), f32::MIN_POSITIVE);
         assert_eq!(sanitize_pre_exposure(0.25), 0.25);
         assert_eq!(sanitize_pre_exposure(4.0), 4.0);
+        assert_eq!(sanitize_frame_ms(16.0), 16.0);
+        assert_eq!(sanitize_frame_ms(1000.0), 500.0);
+        assert_eq!(sanitize_frame_ms(0.0), 16.666_7);
+        assert_eq!(sanitize_frame_ms(f32::NAN), 16.666_7);
     }
 
     /// Each mode's render width on the title's grid, at the common output

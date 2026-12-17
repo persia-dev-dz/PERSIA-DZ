@@ -19,8 +19,11 @@
   - **VRS `1x2` OFF** by default (`LARP_PERSIA_VRS=0`) and **DLSS Preset K** ON by default.
 - **6C/12T Streaming & Frame Generation Pacing:**
   - Raised non-hybrid 6C/12T DirectStorage workers (`2 -> 3` primaries) to reduce pop-in during high-speed driving while keeping background PSO workers at `THREAD_PRIORITY_BELOW_NORMAL`.
-  - Fixed swapchain presentation (`resolve_present_params`) so native runs stay tear-free (`Present(1, 0)`), while **DLSS FG / MFG x3** hands presentation timing cleanly to Streamline / MFG-Unlocker.
+  - Fixed swapchain presentation (`resolve_present_params`) so native runs stay tear-free (`Present(1, 0)`), while **DLSS FG / MFG x3 / FSR FG / XeSS FG** never emit `ALLOW_TEARING` under default PERSIA rules, added `NON_PIXEL_SHADER_RESOURCE` to FG `PICTURE_REST` HUDless/output barriers, flushed deferred barriers before sharpening & FG guide captures, sanitized DLSS temporal frame-delta ms (`sanitize_frame_ms`), and halved background PSO wait spikes (`8 ms -> 4 ms`).
+  - Integrated **`frame_pacer`** (`TimerPeriodGuard` 1 ms Windows multimedia timer during frame sleeps, waitable latency=1 swapchain when FG is off, configurable `ini/off/30/40/60` FPS cap, and dedicated present GPU timestamp tracking + optional `LARP_BENCHMARK_JSON` output) and **`vram_budget`** (DXGI `RegisterVideoMemoryBudgetChangeNotificationEvent` at 88% budget threshold + `ResidencyGroups` + `AliasedTransientPair`).
   - Kept experimental pass-mutators strictly opt-in (`0`) for crash-free stability.
+- **Integrated Kerosene Mod Menu (`F4` / `RB + D-pad Left`):**
+  - Pre-installed `mods\ViceHook.dll` + `mods\Kerosene.asi` (native VODKA loader, no `xinput1_4.dll` needed) with full permissive license notices in `licenses\`, toggleable ON/OFF (`LARP_NO_MODS=1`) in `PERSIA-DZ.cmd`.
 
 ---
 
@@ -49,12 +52,16 @@
 2. Run **`PERSIA-DZ.cmd`**:
    - **First-Run GPU Wizard (`NVIDIA` / `AMD` / `INTEL`):** Auto-configures recommended runtime settings and optionally applies `settings.ini` (always creating a `.bak` backup first).
    - **Path Setup:** Paste or drag-and-drop your game folder and `game_scarlett_master.exe`.
-   - **Auto-Downloader (`[4] Configure -> [7] Runtimes & HAGS`):** Downloads and SHA-256 verifies official **SDL3**, **D3D12 Agility SDK**, **NVIDIA DLSS**, **Streamline 2.14.16**, **MFG-Unlocker v1.7.3**, and **AMD FidelityFX (`fsr\`)** directly to your folder.
+   - **Auto-Downloader (`[4] Configure -> [7] Runtimes & HAGS`):** Categorized SHA-256 verified downloader:
+     - **Core:** Direct3D 12 Agility SDK 1.620.2, SDL3 3.4.20
+     - **NVIDIA:** DLSS 310.9.16, Reflex 2 Frame Warp 310.7, Streamline 2.14.16, Universal MFG-Unlocker 1.7.3, DLSS Ray Reconstruction 310.9.16, DLSS 5 Neural Rendering 310.9.16 (RTX 50 signed & RTX 20/30/40 unsigned `openNR` in `dlss-nr-compat\`), DLSS INT8 Accelerator 0.4.3-bugfix2
+     - **AMD:** FidelityFX 2.4.0 (`fsr\`)
+     - **Intel:** XeSS 3.0.2 (`xess\`)
    - **Launch Modes:**
      - **`[ 1 ] LAUNCH - XBOX SERIES S`** — Best FPS for 6–8 GB GPUs.
      - **`[ 2 ] LAUNCH - XBOX SERIES X`** — Higher visual fidelity for 8 GB+ GPUs.
      - **`[ 3 ] PRESET PERSIA FOR RTX 3050`** — Applies `presets/persia_rtx3050_6gb_mfg3x.ini` (1080p, DLSS Performance Preset K, VRS OFF, MFG x3) with automatic `.bak` backup and launches immediately.
-     - **`[ 4 ] CONFIGURE`** — GTA folder, MFG Unlocker toggle, Resolution up to 4K (`LARP_RESOLUTION`), GPU switcher, Runtime Options (`FG off/2x/3x/4x`, Profile, DLSS Preset, VRS, Async Compute, F9 Overlay), Direct `settings.ini` Editor, Runtime Auto-Downloader, and Shader Cache Cleaner.
+     - **`[ 4 ] CONFIGURE`** — GTA folder, MFG Unlocker toggle, Resolution up to 4K (`LARP_RESOLUTION`), GPU switcher, Runtime Options (`FG off/2x/3x/4x`, Profile, DLSS Preset, VRS, Async Compute, F9 Overlay, DLSS INT8 Mode, Mod Menu ON/OFF), Direct `settings.ini` Editor, Categorized Runtime Auto-Downloader, and Shader Cache Cleaner.
 
 ---
 
@@ -70,13 +77,14 @@
 ## Included Presets
 
 - [`presets/persia_rtx3050_6gb_mfg3x.ini`](presets/persia_rtx3050_6gb_mfg3x.ini) — RTX 3050 6GB flagship preset (`1920x1080`, DLSS Performance, Preset K, VRS OFF, Draw Scale `80%`, `frame_generation = 3x`).
+- [`presets/persia_nice_30fps_6gb.ini`](presets/persia_nice_30fps_6gb.ini) — 30 FPS Nice Quality preset (`1920x1080`, `frame_rate = 30`, `frame_generation = 2x`, DLSS Performance Preset K, `upscaler_sharpening = 0.18` RCAS, VRS OFF, Full texture detail).
 - [`presets/persia_rtx3050_6gb_native.ini`](presets/persia_rtx3050_6gb_native.ini) — Native preset (`frame_generation = off`) for native runs or AMD/GTX GPUs.
 
 ---
 
 ## Release Checksum
 
-- `PERSIA-DZ-v1.0-x64.rar` SHA-256: `D0CC75AFE92888AEEE0D58400F257AA9CECF9A1E3C138D726721AC17DCEC146C`
+- `PERSIA-DZ-v1.0-x64.rar` SHA-256: `3D14D44443C2851E17FD6D0AADB80010D42E384C44D3DE774BE9A2449469A2E0`
 
 ---
 

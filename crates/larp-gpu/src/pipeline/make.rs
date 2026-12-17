@@ -2303,7 +2303,7 @@ static CREATED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// with nothing counted yet and waited the whole half second, 2.5 s of
 /// waiting in every frame in which pipelines were being made (several runs:
 /// "2504 ms waiting for pipelines" in each such frame).
-const PERSIA_WAIT_BUDGET: Duration = Duration::from_millis(8);
+const PERSIA_WAIT_BUDGET: Duration = Duration::from_millis(4);
 
 fn parse_pipeline_wait_budget(raw: Option<&str>, persia: bool) -> Duration {
     if let Some(v) = raw
@@ -4621,7 +4621,7 @@ mod tests {
     }
 
     #[test]
-    fn persia_pipeline_wait_budget_defaults_to_8ms() {
+    fn persia_pipeline_wait_budget_defaults_to_4ms() {
         assert_eq!(parse_pipeline_wait_budget(None, false), WAIT_BUDGET);
         assert_eq!(parse_pipeline_wait_budget(None, true), PERSIA_WAIT_BUDGET);
         assert_eq!(parse_pipeline_wait_budget(Some("0"), true), Duration::MAX);
