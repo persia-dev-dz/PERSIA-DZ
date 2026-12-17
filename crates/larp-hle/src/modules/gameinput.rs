@@ -2710,10 +2710,19 @@ mod host {
             return Vec::new();
         }
         // Left/right modifier keys only, as devices report them; no mouse buttons (below 0x08).
+        // Read F5..=F10 directly from real USER32.dll so mod IAT hooks on the executable
+        // (e.g. Kerosene patching keyboard imports) cannot swallow port hotkeys when Alt is up.
+        let menu_open = super::mnk::menu_open();
         let held = (0x08..=0xFE_u8)
             .filter(|vk| !(0x10..=0x12).contains(vk))
-            // SAFETY: plain queries.
-            .filter(|&vk| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0);
+            .filter(|&vk| {
+                if menu_open || matches!(vk, 0x74..=0x79) {
+                    crate::mod_hotkeys::raw_get_async_key_state(i32::from(vk)) < 0
+                } else {
+                    // SAFETY: plain queries.
+                    unsafe { GetAsyncKeyState(i32::from(vk)) < 0 }
+                }
+            });
         key_states(held)
     }
 
