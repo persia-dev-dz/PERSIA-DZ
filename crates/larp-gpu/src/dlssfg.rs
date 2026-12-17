@@ -1270,11 +1270,13 @@ impl Presenting {
         };
         let own = &mut self.lists[index];
         // SAFETY: the list's last run has finished and `record` records into an open list.
+        let mut gpu_timer_slot = None;
         let recorded = unsafe {
             (|| -> windows::core::Result<()> {
                 own.allocator.Reset()?;
                 own.list.Reset(&own.allocator, None)?;
                 record(&own.list);
+                gpu_timer_slot = crate::frame_pacer::record_graphics_frame_end(&own.list);
                 own.list.Close()
             })()
         };
@@ -1289,6 +1291,7 @@ impl Presenting {
         }
         self.sent += 1;
         own.sent = self.sent;
+        crate::frame_pacer::finish_graphics_frame_submit(gpu_timer_slot, &self.fence, self.sent);
         true
     }
 
@@ -1956,6 +1959,7 @@ fn streamline_frame(
     count: u32,
 ) -> bool {
     let _zone = larp_tracy::zone!("frame generation: Streamline's inputs");
+    crate::frame_pacer::poll_completed_gpu_frames();
     let changed = count != SL_EACH.load(Relaxed);
     if changed {
         if count == 0 {

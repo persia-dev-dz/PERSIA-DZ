@@ -611,6 +611,25 @@ mod sampler {
         bytes as f64 / f64::from(1u32 << 30)
     }
 
+    fn format_pacer_value(pace_snap: &crate::frame_pacer::FrameTelemetrySnapshot) -> String {
+        let cap = if pace_snap.target_fps > 0 {
+            format!("@{} ", pace_snap.target_fps)
+        } else {
+            String::new()
+        };
+        let cpu = if pace_snap.cpu_ms >= 99.95 {
+            format!("{:.0}", pace_snap.cpu_ms)
+        } else {
+            format!("{:.1}", pace_snap.cpu_ms)
+        };
+        let gpu = if pace_snap.gpu_ms >= 99.95 {
+            format!("{:.0}", pace_snap.gpu_ms)
+        } else {
+            format!("{:.1}", pace_snap.gpu_ms)
+        };
+        format!("{cap}C:{cpu} G:{gpu}ms")
+    }
+
     fn vram_rows(used: u64, target: Option<u64>, budget: u64) -> [Row; 2] {
         let tone = if used > budget { Tone::Fixed } else { Tone::Value };
         let used = gb(used);
@@ -801,14 +820,9 @@ mod sampler {
             }
             let pace_snap = crate::frame_pacer::snapshot();
             if pace_snap.cpu_ms > 0.0 || pace_snap.gpu_ms > 0.0 {
-                let cap = if pace_snap.target_fps > 0 {
-                    format!("@{} ", pace_snap.target_fps)
-                } else {
-                    String::new()
-                };
                 rows.push(line(
                     "pacer",
-                    format!("{cap}C:{:.1} G:{:.1}ms", pace_snap.cpu_ms, pace_snap.gpu_ms),
+                    format_pacer_value(&pace_snap),
                     Tone::Value,
                 ));
             }
@@ -972,6 +986,25 @@ mod sampler {
                 assert_eq!(rows.len() > 1, stats.state == WarpState::Active, "{:?}", stats.state);
                 if stats.state == WarpState::Ready {
                     assert_eq!(rows[0].1, "Reflex 2 ready");
+                }
+            }
+        }
+
+        #[test]
+        fn pacer_overlay_row_fits_columns() {
+            for target_fps in [0, 30, 40, 60, 120] {
+                for (cpu_ms, gpu_ms) in [(8.4, 24.7), (33.3, 31.2), (103.0, 31.2), (999.9, 105.0)] {
+                    let snap = crate::frame_pacer::FrameTelemetrySnapshot {
+                        target_fps,
+                        cpu_ms,
+                        gpu_ms,
+                        ..Default::default()
+                    };
+                    let text = super::format_pacer_value(&snap);
+                    assert!(
+                        "pacer".len() + 1 + text.len() <= COLUMNS as usize,
+                        "pacer row overflow: 'pacer {text}' > {COLUMNS}"
+                    );
                 }
             }
         }

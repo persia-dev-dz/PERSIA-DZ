@@ -164,10 +164,10 @@ impl Figures {
 /// room.)
 /// (LarpCity PR #5691.)
 const MARGIN_LEAST: u64 = 160 << 20;
-/// Persia target headroom on 6 GB VRAM: leaves ~450 MiB under DXGI budget (`~4.65 GiB` on `5.1 GiB`)
-/// so high-speed streaming bursts absorb in fast local GDDR6 rather than PCIe `shared` RAM.
-const PERSIA_MARGIN_LEAST: u64 = 450 << 20;
-const PERSIA_SHARED_PRESSURE_BYTES: u64 = 192 << 20;
+/// Persia target headroom on 6 GB VRAM: leaves ~640 MiB under DXGI budget (`~4.59 GiB` on `5.1 GiB`,
+/// aligned with 88% eviction threshold) so streaming bursts stay in local GDDR6 without PCIe `shared` spill.
+const PERSIA_MARGIN_LEAST: u64 = 640 << 20;
+const PERSIA_SHARED_PRESSURE_BYTES: u64 = 96 << 20;
 
 static SHARED_USED: AtomicU64 = AtomicU64::new(0);
 
@@ -979,7 +979,7 @@ mod tests {
         }
         assert_eq!(adaptive_drop_for(MOST_PRESSURE, 0, true), MOST_TEXTURE_DROP);
         let rtx3050 = Figures { budget: 5234 << 20, system: 5234 << 20, used: 0 };
-        assert_eq!(rtx3050.target_for(true), (5234 << 20) - (450 << 20));
+        assert_eq!(rtx3050.target_for(true), (5234 << 20) - (640 << 20));
         assert_eq!(rtx3050.target_for(false), (5234 << 20) - ((5234 << 20) / 32));
     }
 

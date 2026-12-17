@@ -48,6 +48,7 @@ fn load_library(path: &Path) -> Result<(), u32> {
         // SAFETY: plain query of this thread's last error.
         Err(unsafe { GetLastError() })
     } else {
+        larp_hle::mod_hotkeys::install_for_module(handle, path);
         Ok(())
     }
 }

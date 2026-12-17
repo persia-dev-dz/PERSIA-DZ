@@ -113,10 +113,10 @@ const CARD_KINDS: [Kind; 2] = [Kind::Card, Kind::CardTilesFixed];
 const SMALL_CARD_HEAP: u64 = 64 << 20;
 const PERSIA_CARD_HEAP: u64 = 32 << 20;
 const SMALL_CARD: u64 = 10 << 30;
-const PERSIA_FREE_HEAP_CAP: u64 = 160 << 20;
-const PERSIA_SPARE_IDLE_MS: u64 = 1_500;
-const PERSIA_PRESSURE_IDLE_MS: u64 = 300;
-const PERSIA_UPLOAD_IDLE_MS: u64 = 500;
+const PERSIA_FREE_HEAP_CAP: u64 = 64 << 20;
+const PERSIA_SPARE_IDLE_MS: u64 = 750;
+const PERSIA_PRESSURE_IDLE_MS: u64 = 100;
+const PERSIA_UPLOAD_IDLE_MS: u64 = 150;
 
 /// The heap size for a card of `dedicated` bytes of its own memory (0:
 /// unknown).
@@ -774,7 +774,7 @@ fn trim_persia_free_heaps(f: crate::cardmem::Figures) -> bool {
     let mut to_release = Vec::new();
     for kind in CARD_KINDS {
         let mut pool = pool(kind);
-        if !pressured && !pool.growth.allowed(now) {
+        if !pressured && !over_free_cap && !pool.growth.allowed(now) {
             continue;
         }
         let ages: Vec<Option<u64>> = pool
@@ -788,14 +788,14 @@ fn trim_persia_free_heaps(f: crate::cardmem::Figures) -> bool {
             }
         }
     }
-    if pressured {
+    if pressured || over_free_cap {
         let mut pool = pool(Kind::Upload);
         let ages: Vec<Option<u64>> = pool
             .heaps
             .iter()
             .map(|h| h.as_ref().filter(|h| h.empty()).and_then(|h| h.empty_since))
             .collect();
-        for idx in persia_trim_idle_indices(&ages, now, PERSIA_UPLOAD_IDLE_MS, 1) {
+        for idx in persia_trim_idle_indices(&ages, now, PERSIA_UPLOAD_IDLE_MS, usize::from(!pressured)) {
             if let Some(h) = pool.heaps[idx].take() {
                 to_release.push((Kind::Upload, h));
             }

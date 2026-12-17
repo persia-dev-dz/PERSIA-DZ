@@ -765,8 +765,8 @@ pub(crate) fn references(object: &impl Interface) -> u32 {
     }
 }
 
-/// Once a second, before a submission starts: lets go of what nothing
-/// names any more (copies of windows of title memory).
+/// Once a second normally, or every 150 ms under Persia VRAM/shared pressure:
+/// lets go of cold shadow copies, trims upload rings, and releases idle free heaps.
 fn sweep() {
     tick();
     // Staged views, every few frames (`crate::descriptor::stage`).
@@ -774,7 +774,8 @@ fn sweep() {
     static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let now = now_ms();
     let last = LAST.load(Ordering::Relaxed);
-    if now < last + 1000
+    let interval_ms = if crate::cardmem::persia_pressured() { 150 } else { 1000 };
+    if now < last + interval_ms
         || LAST
             .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
             .is_err()
@@ -11865,6 +11866,17 @@ impl Host {
                 // A group that would end with the submission's last list
                 // is the submission itself.
                 ends.retain(|&end| end < lists.len());
+                // Arm full-frame GPU timestamp on the first title Graphics batch of the frame.
+                if !own
+                    && queue == crate::queues::GRAPHICS
+                    && !lists.is_empty()
+                    && let Some(start_cmd) = crate::frame_pacer::take_graphics_frame_start_list()
+                {
+                    lists.insert(0, Some(start_cmd));
+                    for end in &mut ends {
+                        *end += 1;
+                    }
+                }
                 // Behind every copy the copy queue was sent so far, whichever
                 // thread queued it: the lists may read what any of them copies,
                 // AND `pieces_send`/`small_send`/`heap_send` (which run even on
@@ -15532,7 +15544,6 @@ struct Presenter {
     hwnd: HWND,
     meter: Meter,
     waitable: Option<crate::frame_pacer::WaitableHandle>,
-    gpu_timer: Option<crate::frame_pacer::GpuFrameTimer>,
     last_present: std::time::Instant,
 }
 
@@ -16334,9 +16345,7 @@ impl Host {
         {
             waitable.wait(34);
         }
-        if let Some(us) = p.gpu_timer.as_ref().and_then(|t| t.try_read_us()) {
-            crate::frame_pacer::record_gpu_frame_us(us);
-        }
+        crate::frame_pacer::poll_completed_gpu_frames();
         // SAFETY: our swap chain, list and a live source texture.
         unsafe {
             let index = p.swap_chain.GetCurrentBackBufferIndex();
@@ -16369,9 +16378,7 @@ impl Host {
             }
             copy.note_gpu_work();
             let list = &copy.list;
-            if let Some(timer) = p.gpu_timer.as_mut() {
-                timer.record_start(list);
-            }
+            crate::frame_pacer::ensure_graphics_frame_started(list);
             // Its card time under its own name; it goes with the
             // submission made of it below (`crate::cardzones::layer`).
             crate::cardzones::layer(list, false, "layer: the present's copy");
@@ -16462,9 +16469,7 @@ impl Host {
                 list.ResourceBarrier(&[transition(&back, state, D3D12_RESOURCE_STATE_PRESENT)]);
             }
             crate::cardzones::layer_close(list);
-            if let Some(timer) = p.gpu_timer.as_mut() {
-                timer.record_end(list);
-            }
+            let gpu_timer_slot = crate::frame_pacer::record_graphics_frame_end(list);
             copy.close();
             let flown = match slot {
                 Some(i) => {
@@ -16477,6 +16482,12 @@ impl Host {
                     0
                 }
             };
+            let done_fence = self.signalled[crate::queues::GRAPHICS].load(Ordering::Acquire);
+            crate::frame_pacer::finish_graphics_frame_submit(
+                gpu_timer_slot,
+                &self.fences[crate::queues::GRAPHICS],
+                done_fence,
+            );
             #[cfg(feature = "diagnostics")]
             crate::passrec::rows_sent(rows, flown);
             if let Some(panel) = overlay {
@@ -16659,11 +16670,10 @@ impl Host {
             } else {
                 None
             };
-            let gpu_timer = crate::frame_pacer::GpuFrameTimer::new(
+            crate::frame_pacer::init_global_gpu_timer(
                 &self.device,
                 &self.queues[crate::queues::GRAPHICS],
-            )
-            .ok();
+            );
             tracing::info!(
                 width,
                 height,
@@ -16685,7 +16695,6 @@ impl Host {
                 hwnd,
                 meter: Meter::new(),
                 waitable,
-                gpu_timer,
                 last_present: std::time::Instant::now(),
             })
         }
@@ -17935,10 +17944,26 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
     if !enter || lparam & ALT == 0 || hwnd as usize != shown {
         return false;
     }
+    if MODS_ACTIVE.load(Ordering::Acquire) {
+        // Reserve Alt+Enter for mod-menu Confirm when mods are loaded; suppress
+        // only WM_SYSCHAR to avoid Windows default-menu beep while letting the
+        // WM_SYSKEYDOWN reach subclassed mod handlers cleanly.
+        return message == WM_SYSCHAR;
+    }
     if message == WM_SYSKEYDOWN && lparam & REPEAT == 0 {
         switch_borderless(HWND(hwnd));
     }
     true
+}
+
+static MODS_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_mods_active(active: bool) {
+    MODS_ACTIVE.store(active, Ordering::Release);
+}
+
+pub fn mods_active() -> bool {
+    MODS_ACTIVE.load(Ordering::Acquire)
 }
 
 /// How a window was before [`switch_borderless`] made it cover its monitor.

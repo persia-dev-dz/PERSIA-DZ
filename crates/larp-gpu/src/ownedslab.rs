@@ -204,12 +204,11 @@ fn enabled() -> bool {
 }
 
 /// A fresh range for an owned copy, or None to commit on its own.
+/// Keeping slab placement active under `PERSIA_6GB_16GB` prevents `owned_copy`
+/// and `uploaded_copy` from falling back to slow kernel `CreateCommittedResource` calls
+/// that still allocate inside `Pool::Copies`.
 pub(crate) fn place(size: u64) -> Option<(ID3D12Heap, u64, Placed)> {
-    let allow = enabled()
-        && !(crate::profile::is_persia()
-            && crate::hostmem::pool_card_bytes(crate::hostmem::Pool::Copies)
-                >= crate::shadow::persia_copies_limit());
-    place_owned(&SLABS, size, allow, || make(false))
+    place_owned(&SLABS, size, enabled(), || make(false))
 }
 
 /// Drops the active unpinned tail heap pointer when `Pool::Copies` exceeds its Persia limit.

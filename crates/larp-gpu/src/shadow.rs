@@ -2130,7 +2130,8 @@ pub(crate) fn let_go_idle() {
                 ram_idle_ms
             };
             // A window of memory the GPU owns holds its bytes alone: kept.
-            !s.owned && crate::host::long_ago(s.used.load(Ordering::Relaxed), idle_ms, min_frames)
+            // Buffer-object uploads (`uploaded_copy`) keep title RAM copies and can be evicted cleanly.
+            !s.owned() && crate::host::long_ago(s.used.load(Ordering::Relaxed), idle_ms, min_frames)
         },
         persia_over.then_some(|s: &Shadow| (s.used.load(Ordering::Relaxed), s.len)),
         max_retire,
@@ -2140,7 +2141,7 @@ pub(crate) fn let_go_idle() {
             } else {
                 ram_idle_ms
             };
-            !s.owned
+            !s.owned()
                 && crate::host::long_ago(s.used.load(Ordering::Relaxed), idle_ms, min_frames)
                 && crate::host::references(&s.buffer) == 1
                 // An off-grid descriptor can keep just an alias alive.
@@ -6283,7 +6284,12 @@ pub(crate) fn place_move(copy: &Arc<Shadow>, bytes: u64, frame: u64) -> bool {
         }
         window_mirror(start, len, true)
     } else {
-        if CARD_BYTES[0].load(Ordering::Relaxed) + bytes > CARD_MOST {
+        let cap = effective_copy_cap(
+            CARD_MOST,
+            crate::profile::is_persia(),
+            persia_copy_ring_enabled(),
+        );
+        if CARD_BYTES[0].load(Ordering::Relaxed) + bytes > cap {
             return false;
         }
         mirrored(start, len, true)

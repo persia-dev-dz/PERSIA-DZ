@@ -110,12 +110,11 @@ pub fn restore_title_fps(fps: Option<u32>) {
 impl FrameClock {
     fn apply(&mut self, configured: Option<u32>, title: Option<u32>, frame: u64) {
         self.configured_fps = configured;
-        let Some(fps) = configured.or(title).filter(|&f| f > 0) else {
+        let Some(interval) = crate::frame_pacer::target_frame_time(configured.or(title)) else {
             self.live = None;
             return;
         };
-        let us = (1_000_000u64 + u64::from(fps) / 2) / u64::from(fps);
-        let interval = Duration::from_micros(us);
+        let fps = configured.or(title).unwrap_or(0);
         // The title reads the previous value just before committing the
         // changed settings block. Absorb stale requests for four frames (#219).
         self.live = Some((interval, frame.saturating_add(4)));

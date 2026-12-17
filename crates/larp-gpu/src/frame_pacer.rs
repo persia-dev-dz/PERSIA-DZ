@@ -165,12 +165,34 @@ impl Drop for WaitableHandle {
     }
 }
 
-/// Dedicated present-list GPU timestamp pair (`start`, `end`) resolved into a 16-byte readback buffer.
+use windows::core::Interface;
+
+const GPU_TIMER_SLOTS: usize = 4;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TimerSlotState {
+    Free,
+    Started,
+    InFlight,
+}
+
+struct GpuTimerSlot {
+    allocator: ID3D12CommandAllocator,
+    start_list: ID3D12GraphicsCommandList,
+    start_cmd: Option<ID3D12CommandList>,
+    fence: Option<(ID3D12Fence, u64)>,
+    state: TimerSlotState,
+}
+
+/// 4-slot fence-tracked full-frame Graphics Queue GPU timestamp ring (`Start` before first
+/// frame workload batch, `End` + `Resolve` at frame present, read back strictly after fence completion).
 pub(crate) struct GpuFrameTimer {
     query_heap: ID3D12QueryHeap,
     readback_buffer: ID3D12Resource,
     frequency: u64,
-    armed: bool,
+    slots: Vec<GpuTimerSlot>,
+    next_slot: usize,
+    active_slot: Option<usize>,
 }
 
 // SAFETY: D3D12 interfaces are free-threaded.
@@ -178,13 +200,16 @@ unsafe impl Send for GpuFrameTimer {}
 // SAFETY: same.
 unsafe impl Sync for GpuFrameTimer {}
 
+static GLOBAL_GPU_TIMER: Mutex<Option<GpuFrameTimer>> = Mutex::new(None);
+static GPU_FRAME_OPEN: AtomicBool = AtomicBool::new(false);
+
 impl GpuFrameTimer {
     pub(crate) fn new(device: &ID3D12Device, queue: &ID3D12CommandQueue) -> windows::core::Result<Self> {
         // SAFETY: live graphics queue.
         let frequency = unsafe { queue.GetTimestampFrequency()? };
         let heap_desc = D3D12_QUERY_HEAP_DESC {
             Type: D3D12_QUERY_HEAP_TYPE_TIMESTAMP,
-            Count: 2,
+            Count: (GPU_TIMER_SLOTS * 2) as u32,
             NodeMask: 0,
         };
         let mut query_heap: Option<ID3D12QueryHeap> = None;
@@ -197,7 +222,7 @@ impl GpuFrameTimer {
         };
         let readback_desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
-            Width: 16,
+            Width: (GPU_TIMER_SLOTS * 16) as u64,
             Height: 1,
             DepthOrArraySize: 1,
             MipLevels: 1,
@@ -206,7 +231,7 @@ impl GpuFrameTimer {
             ..Default::default()
         };
         let mut readback_buffer: Option<ID3D12Resource> = None;
-        // SAFETY: plain 16-byte readback buffer for 2 timestamp qwords.
+        // SAFETY: plain 64-byte readback buffer for 4x2 timestamp qwords.
         unsafe {
             device.CreateCommittedResource(
                 &readback_props,
@@ -218,48 +243,86 @@ impl GpuFrameTimer {
             )?;
         }
         let readback_buffer = readback_buffer.ok_or_else(|| windows::core::Error::from_hresult(windows::core::HRESULT(-1)))?;
+        let mut slots = Vec::with_capacity(GPU_TIMER_SLOTS);
+        for slot in 0..GPU_TIMER_SLOTS {
+            // SAFETY: valid device, creating dedicated start-timestamp command allocator and list per ring slot.
+            let (allocator, start_list) = unsafe {
+                let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
+                let start_list: ID3D12GraphicsCommandList =
+                    device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
+                start_list.EndQuery(&query_heap, D3D12_QUERY_TYPE_TIMESTAMP, (slot * 2) as u32);
+                start_list.Close()?;
+                (allocator, start_list)
+            };
+            let start_cmd = start_list.cast::<ID3D12CommandList>().ok();
+            slots.push(GpuTimerSlot {
+                allocator,
+                start_list,
+                start_cmd,
+                fence: None,
+                state: TimerSlotState::Free,
+            });
+        }
         Ok(Self {
             query_heap,
             readback_buffer,
             frequency: frequency.max(1),
-            armed: false,
+            slots,
+            next_slot: 0,
+            active_slot: None,
         })
     }
 
-    pub(crate) fn record_start(&mut self, cmd_list: &ID3D12GraphicsCommandList) {
-        // SAFETY: open graphics command list with live query heap.
-        unsafe {
-            cmd_list.EndQuery(&self.query_heap, D3D12_QUERY_TYPE_TIMESTAMP, 0);
+    fn poll_completed(&mut self) {
+        for slot_idx in 0..self.slots.len() {
+            if self.slots[slot_idx].state != TimerSlotState::InFlight {
+                continue;
+            }
+            let done = self.slots[slot_idx]
+                .fence
+                .as_ref()
+                .is_some_and(|(fence, val)| {
+                    // SAFETY: live ID3D12Fence queried without blocking.
+                    unsafe { fence.GetCompletedValue() >= *val }
+                });
+            if !done {
+                continue;
+            }
+            if let Some(us) = self.read_slot_us(slot_idx) {
+                record_gpu_frame_us(us);
+            }
+            if self.reset_slot(slot_idx) {
+                self.slots[slot_idx].fence = None;
+                self.slots[slot_idx].state = TimerSlotState::Free;
+            }
         }
     }
 
-    pub(crate) fn record_end(&mut self, cmd_list: &ID3D12GraphicsCommandList) {
-        // SAFETY: open graphics command list; resolves 2 timestamps into 16-byte readback buffer.
+    fn reset_slot(&self, slot_idx: usize) -> bool {
+        let slot = &self.slots[slot_idx];
+        // SAFETY: fence for this slot completed on GPU before resetting allocator/list.
         unsafe {
-            cmd_list.EndQuery(&self.query_heap, D3D12_QUERY_TYPE_TIMESTAMP, 1);
-            cmd_list.ResolveQueryData(
-                &self.query_heap,
-                D3D12_QUERY_TYPE_TIMESTAMP,
-                0,
-                2,
-                &self.readback_buffer,
-                0,
-            );
+            if slot.allocator.Reset().is_err() {
+                return false;
+            }
+            if slot.start_list.Reset(&slot.allocator, None).is_err() {
+                return false;
+            }
+            slot.start_list
+                .EndQuery(&self.query_heap, D3D12_QUERY_TYPE_TIMESTAMP, (slot_idx * 2) as u32);
+            slot.start_list.Close().is_ok()
         }
-        self.armed = true;
     }
 
-    /// Reads the previous retired present-list timestamp span in microseconds.
-    pub(crate) fn try_read_us(&self) -> Option<u64> {
-        if !self.armed {
-            return None;
-        }
-        // SAFETY: 16-byte readback buffer resolved on a prior frame.
+    fn read_slot_us(&self, slot_idx: usize) -> Option<u64> {
+        let begin = slot_idx * 16;
+        let end_off = begin + 16;
+        // SAFETY: readback buffer region [begin..end_off) is retired behind completed fence.
         unsafe {
             let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();
-            let range = D3D12_RANGE { Begin: 0, End: 16 };
+            let range = D3D12_RANGE { Begin: begin, End: end_off };
             self.readback_buffer.Map(0, Some(&range), Some(&mut ptr)).ok()?;
-            let qwords = std::slice::from_raw_parts(ptr.cast::<u64>(), 2);
+            let qwords = std::slice::from_raw_parts(ptr.cast::<u8>().add(begin).cast::<u64>(), 2);
             let start = qwords[0];
             let end = qwords[1];
             let empty = D3D12_RANGE { Begin: 0, End: 0 };
@@ -267,6 +330,142 @@ impl GpuFrameTimer {
             (end > start).then(|| {
                 ((u128::from(end - start) * 1_000_000) / u128::from(self.frequency)) as u64
             })
+        }
+    }
+
+    fn begin_batch(&mut self) -> Option<ID3D12CommandList> {
+        self.poll_completed();
+        if self.active_slot.is_some() {
+            GPU_FRAME_OPEN.store(true, Ordering::Release);
+            return None;
+        }
+        for step in 0..GPU_TIMER_SLOTS {
+            let idx = (self.next_slot + step) % GPU_TIMER_SLOTS;
+            if self.slots[idx].state == TimerSlotState::Free
+                && let Some(cmd) = self.slots[idx].start_cmd.clone()
+            {
+                self.slots[idx].state = TimerSlotState::Started;
+                self.next_slot = (idx + 1) % GPU_TIMER_SLOTS;
+                self.active_slot = Some(idx);
+                GPU_FRAME_OPEN.store(true, Ordering::Release);
+                return Some(cmd);
+            }
+        }
+        None
+    }
+
+    /// Fallback for pure-menu frames where no 3D title graphics batch ran before Present.
+    pub(crate) fn record_start(&mut self, cmd_list: &ID3D12GraphicsCommandList) {
+        self.poll_completed();
+        if self.active_slot.is_some() {
+            return;
+        }
+        for step in 0..GPU_TIMER_SLOTS {
+            let idx = (self.next_slot + step) % GPU_TIMER_SLOTS;
+            if self.slots[idx].state == TimerSlotState::Free {
+                // SAFETY: open graphics command list with live query heap.
+                unsafe {
+                    cmd_list.EndQuery(&self.query_heap, D3D12_QUERY_TYPE_TIMESTAMP, (idx * 2) as u32);
+                }
+                self.slots[idx].state = TimerSlotState::Started;
+                self.next_slot = (idx + 1) % GPU_TIMER_SLOTS;
+                self.active_slot = Some(idx);
+                GPU_FRAME_OPEN.store(true, Ordering::Release);
+                return;
+            }
+        }
+    }
+
+    pub(crate) fn record_end(&mut self, cmd_list: &ID3D12GraphicsCommandList) -> Option<usize> {
+        let slot_idx = self.active_slot?;
+        // SAFETY: open graphics command list; resolves start+end timestamps into slot's 16-byte slice.
+        unsafe {
+            cmd_list.EndQuery(&self.query_heap, D3D12_QUERY_TYPE_TIMESTAMP, (slot_idx * 2 + 1) as u32);
+            cmd_list.ResolveQueryData(
+                &self.query_heap,
+                D3D12_QUERY_TYPE_TIMESTAMP,
+                (slot_idx * 2) as u32,
+                2,
+                &self.readback_buffer,
+                (slot_idx * 16) as u64,
+            );
+        }
+        Some(slot_idx)
+    }
+
+    fn mark_submitted(&mut self, slot_idx: usize, fence: &ID3D12Fence, value: u64) {
+        if self.active_slot == Some(slot_idx) {
+            self.active_slot = None;
+            GPU_FRAME_OPEN.store(false, Ordering::Release);
+        }
+        self.slots[slot_idx].fence = Some((fence.clone(), value));
+        self.slots[slot_idx].state = TimerSlotState::InFlight;
+    }
+
+    fn abandon_active(&mut self, slot_idx: usize) {
+        if self.active_slot == Some(slot_idx) {
+            self.active_slot = None;
+            GPU_FRAME_OPEN.store(false, Ordering::Release);
+        }
+        self.slots[slot_idx].fence = None;
+        self.slots[slot_idx].state = TimerSlotState::Free;
+    }
+}
+
+pub(crate) fn init_global_gpu_timer(device: &ID3D12Device, queue: &ID3D12CommandQueue) {
+    let mut guard = GLOBAL_GPU_TIMER.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.is_some() {
+        return;
+    }
+    if let Ok(timer) = GpuFrameTimer::new(device, queue) {
+        *guard = Some(timer);
+    }
+}
+
+pub(crate) fn poll_completed_gpu_frames() {
+    if let Ok(mut guard) = GLOBAL_GPU_TIMER.try_lock()
+        && let Some(timer) = guard.as_mut()
+    {
+        timer.poll_completed();
+    }
+}
+
+/// Returns the frame-start timestamp command list on the first non-present Graphics queue
+/// submission of a frame (`None` if already started this frame).
+pub(crate) fn take_graphics_frame_start_list() -> Option<ID3D12CommandList> {
+    if GPU_FRAME_OPEN.load(Ordering::Acquire) {
+        return None;
+    }
+    let mut guard = GLOBAL_GPU_TIMER.lock().unwrap_or_else(|e| e.into_inner());
+    guard.as_mut()?.begin_batch()
+}
+
+/// Records the start timestamp on `cmd_list` only if no prior Graphics workload started this frame.
+pub(crate) fn ensure_graphics_frame_started(cmd_list: &ID3D12GraphicsCommandList) {
+    if GPU_FRAME_OPEN.load(Ordering::Acquire) {
+        return;
+    }
+    let mut guard = GLOBAL_GPU_TIMER.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(timer) = guard.as_mut() {
+        timer.record_start(cmd_list);
+    }
+}
+
+/// Ends and resolves the current Graphics frame timestamp span on an open present/side command list.
+pub(crate) fn record_graphics_frame_end(cmd_list: &ID3D12GraphicsCommandList) -> Option<usize> {
+    let mut guard = GLOBAL_GPU_TIMER.lock().unwrap_or_else(|e| e.into_inner());
+    guard.as_mut()?.record_end(cmd_list)
+}
+
+/// Associates a resolved timestamp slot with the fence signal immediately following its submission.
+pub(crate) fn finish_graphics_frame_submit(slot_idx: Option<usize>, fence: &ID3D12Fence, value: u64) {
+    let Some(slot_idx) = slot_idx else { return };
+    let mut guard = GLOBAL_GPU_TIMER.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(timer) = guard.as_mut() {
+        if value > 0 {
+            timer.mark_submitted(slot_idx, fence, value);
+        } else {
+            timer.abandon_active(slot_idx);
         }
     }
 }

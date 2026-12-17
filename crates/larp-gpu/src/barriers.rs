@@ -1776,12 +1776,11 @@ fn transition_runs(textures: &[Texture], enabled: bool) -> std::borrow::Cow<'_, 
     Cow::Owned(runs)
 }
 
-fn parse_persia_barrier_opt(raw: Option<&str>, persia_active: bool) -> bool {
-    match raw.map(str::trim) {
-        Some("0" | "off" | "false" | "OFF" | "FALSE") => false,
-        Some("1" | "on" | "true" | "ON" | "TRUE") => true,
-        _ => persia_active,
-    }
+fn parse_persia_barrier_opt(raw: Option<&str>, _persia_active: bool) -> bool {
+    matches!(
+        raw.map(str::trim),
+        Some("1" | "on" | "true" | "ON" | "TRUE" | "fold" | "FOLD" | "2")
+    )
 }
 
 fn persia_barrier_opt_enabled() -> bool {
@@ -3488,7 +3487,9 @@ mod copy_source_layout_tests {
     fn persia_barrier_opt_folds_runs_and_drops_noops() {
         use super::{fold_texture_barriers, parse_persia_barrier_opt};
         assert!(!parse_persia_barrier_opt(None, false));
-        assert!(parse_persia_barrier_opt(None, true));
+        assert!(!parse_persia_barrier_opt(None, true));
+        assert!(parse_persia_barrier_opt(Some("1"), true));
+        assert!(parse_persia_barrier_opt(Some("fold"), false));
         assert!(!parse_persia_barrier_opt(Some("0"), true));
 
         let res = std::ptr::dangling_mut::<std::ffi::c_void>();

@@ -71,7 +71,7 @@ echo   %GRY%+-------------------------------------------------------------------
 echo   %GRY%^|%RST%  %WHT%GPU:%RST% %CYN%!GPU_VENDOR!%RST%  %GRY%^|%RST%  %WHT%FG:%RST% %GRN%!FG_MODE!%RST%  %GRY%^|%RST%  %WHT%UNLOCKER:%RST% %GLD%!MFG_UNLOCKER!%RST%  %GRY%^|%RST%  %WHT%PROFILE:%RST% %CYN%!HW_PROFILE!%RST%
 echo   %GRY%^|%RST%  %WHT%RES:%RST% %MAG%!RES_W!x!RES_H! (!RES_NAME!)%RST%  %GRY%^|%RST%  %WHT%PROFILE:%RST% %CYN%!HW_PROFILE!%RST%  %GRY%^|%RST%  %WHT%VRS:%RST% %WHT%!VRS_LABEL!%RST%
 echo   %GRY%^|%RST%  %WHT%DLL:%RST% SDL3 !SDL3_STAT! ^| DLSS !DLSS_STAT! ^| SL !SL_STAT! ^| MFG !MFG_STAT! ^| FSR !FSR_STAT! ^| XeSS !XESS_STAT!
-echo   %GRY%^|%RST%  %WHT%MOD:%RST% Kerosene F4 !MOD_MENU! !MOD_STAT!  %GRY%^|%RST%  %WHT%INT8:%RST% %CYN%!DLSS_INT8!%RST%
+echo   %GRY%^|%RST%  %WHT%MOD:%RST% Kerosene Alt+F7 !MOD_MENU! !MOD_STAT!  %GRY%^|%RST%  %WHT%INT8:%RST% %CYN%!DLSS_INT8!%RST%
 echo   %GRY%^|%RST%  %WHT%GTA:%RST% %WHT%!GTA_DIR!%RST%
 echo   %GRY%+------------------------------------------------------------------------------+%RST%
 echo.
@@ -79,20 +79,22 @@ echo                       %BG_CYN%  SELECT LAUNCH MODE  %RST%
 echo.
 echo       %CYN%[ 1 ]%RST%  %BOLD%%WHT%LAUNCH  -  XBOX SERIES S%RST%       %GRY%(Best FPS / 6GB-8GB GPUs)%RST%
 echo       %BLU%[ 2 ]%RST%  %BOLD%%WHT%LAUNCH  -  XBOX SERIES X%RST%       %GRY%(Higher Graphics / 8GB+ GPUs)%RST%
-echo       %GLD%[ 3 ]%RST%  %BOLD%%GLD%PRESET PERSIA FOR RTX 3050%RST%    %GRY%(6GB + DLSS Perf K + MFG x3)%RST%
+echo       %GLD%[ 3 ]%RST%  %BOLD%%GLD%PRESET PERSIA 30 FPS NICE%RST%    %GRY%(6GB + DLSS Perf K + 2x FG + Sharp Tex)%RST%
+echo       %GRN%[ 4 ]%RST%  %BOLD%%WHT%LAUNCH  -  NO-MODS BASELINE%RST%    %GRY%(Clean Series S + LARP_NO_MODS=1)%RST%
 echo.
 echo   %GRY%------------------------------------------------------------------------------%RST%
-echo       %MAG%[ 4 ]%RST%  %BOLD%%MAG%CONFIGURE%RST%  %GRY%(GTA / Unlocker / Res 4K / GPU / Runtimes / INI / Cache)%RST%
+echo       %MAG%[ 5 ]%RST%  %BOLD%%MAG%CONFIGURE%RST%  %GRY%(GTA / Unlocker / Res 4K / GPU / Runtimes / INI / Cache)%RST%
 echo       %RED%[ 0 ]%RST%  %WHT%EXIT%RST%
 echo   %GRY%------------------------------------------------------------------------------%RST%
 echo.
 set "CH="
-set /p "CH=  %CYN%PERSIA >%RST% Choose [0-4]: "
+set /p "CH=  %CYN%PERSIA >%RST% Choose [0-5]: "
 
 if "!CH!"=="1" goto LAUNCH_SERIES_S
 if "!CH!"=="2" goto LAUNCH_SERIES_X
 if "!CH!"=="3" goto LAUNCH_PERSIA_3050
-if "!CH!"=="4" goto CONFIG_MENU
+if "!CH!"=="4" goto LAUNCH_NO_MODS
+if "!CH!"=="5" goto CONFIG_MENU
 if "!CH!"=="0" goto END
 goto MAIN_MENU
 
@@ -334,7 +336,7 @@ echo   %MAG%^|%RST%  %GLD%[ 5 ]%RST%  %WHT%VRS Mode%RST%               : %WHT%!V
 echo   %MAG%^|%RST%  %GLD%[ 6 ]%RST%  %WHT%Async Compute%RST%          : %WHT%!ASYNC_LABEL!%RST%
 echo   %MAG%^|%RST%  %GLD%[ 7 ]%RST%  %WHT%F9 Perf Overlay%RST%        : %WHT%!OVERLAY_MODE!%RST%   %GRY%(full / simple / off)%RST%
 echo   %MAG%^|%RST%  %GLD%[ 8 ]%RST%  %WHT%DLSS INT8 Mode%RST%         : %CYN%!DLSS_INT8!%RST%   %GRY%(off / auto-int8 / auto-perf)%RST%
-echo   %MAG%^|%RST%  %GLD%[ 9 ]%RST%  %WHT%Mod Menu (Kerosene F4)%RST% : %GRN%!MOD_MENU!%RST%   %GRY%(ON / OFF)%RST%
+echo   %MAG%^|%RST%  %GLD%[ 9 ]%RST%  %WHT%Mod Menu (Alt+F7)%RST%      : %GRN%!MOD_MENU!%RST%   %GRY%(ON / OFF; Alt+Arrows/Enter/Back/-)%RST%
 echo   %MAG%^|%RST%  %GLD%[ F ]%RST%  %WHT%FPS Cap (Frame Pacer)%RST%  : %CYN%!FPS_CAP!%RST%   %GRY%(ini / off / 30 / 40 / 60)%RST%
 echo   %MAG%+------------------------------------------------------------------------------+%RST%
 echo.
@@ -508,24 +510,34 @@ pause
 exit /b 0
 
 :: ========================================================================
-:: 3 LAUNCH MODES
+:: 4 LAUNCH MODES
 :: ========================================================================
 :LAUNCH_SERIES_S
 set "LAUNCH_CONSOLE=series-s"
 set "LAUNCH_LABEL=XBOX SERIES S"
 set "IS_PERSIA_PRESET=0"
+set "FORCE_NO_MODS=0"
 goto DO_LAUNCH
 
 :LAUNCH_SERIES_X
 set "LAUNCH_CONSOLE=series-x"
 set "LAUNCH_LABEL=XBOX SERIES X"
 set "IS_PERSIA_PRESET=0"
+set "FORCE_NO_MODS=0"
 goto DO_LAUNCH
 
 :LAUNCH_PERSIA_3050
 set "LAUNCH_CONSOLE=series-s"
-set "LAUNCH_LABEL=PRESET PERSIA FOR RTX 3050 (6GB + MFG x3)"
+set "LAUNCH_LABEL=PRESET PERSIA 30 FPS NICE (6GB + 2x FG)"
 set "IS_PERSIA_PRESET=1"
+set "FORCE_NO_MODS=0"
+goto DO_LAUNCH
+
+:LAUNCH_NO_MODS
+set "LAUNCH_CONSOLE=series-s"
+set "LAUNCH_LABEL=XBOX SERIES S - NO-MODS BASELINE (LARP_NO_MODS=1)"
+set "IS_PERSIA_PRESET=0"
+set "FORCE_NO_MODS=1"
 goto DO_LAUNCH
 
 :DO_LAUNCH
@@ -567,7 +579,7 @@ if "!IS_PERSIA_PRESET!"=="1" (
     set "EFF_PRESET=K"
     set "EFF_VRS=0"
     if /i "!GPU_VENDOR!"=="NVIDIA" (
-        set "EFF_FG=3x"
+        set "EFF_FG=2x"
         set "EFF_UNLOCKER=ON"
     ) else (
         set "EFF_FG=off"
@@ -635,6 +647,7 @@ set "LARP_NO_MODS="
 set "LARP_FRAME_RATE="
 
 if /i "%MOD_MENU%"=="OFF" set "LARP_NO_MODS=1"
+if "%FORCE_NO_MODS%"=="1" set "LARP_NO_MODS=1"
 if /i not "%FPS_CAP%"=="ini" set "LARP_FRAME_RATE=%FPS_CAP%"
 
 if /i "%GPU_VENDOR%"=="NVIDIA" (
@@ -764,13 +777,13 @@ exit /b 0
 
 :APPLY_PRESET_INI
 call :FIND_SETTINGS_INI
-if exist "%APP_DIR%presets\persia_rtx3050_6gb_mfg3x.ini" (
+if exist "%APP_DIR%presets\persia_nice_30fps_6gb.ini" (
     for %%I in ("!SETTINGS_INI!") do if not exist "%%~dpI" mkdir "%%~dpI" >nul 2>&1
     if exist "!SETTINGS_INI!" copy /y "!SETTINGS_INI!" "!SETTINGS_INI!.bak" >nul 2>&1
-    copy /y "%APP_DIR%presets\persia_rtx3050_6gb_mfg3x.ini" "!SETTINGS_INI!" >nul 2>&1
-    echo   %GRN%[OK] Applied presets\persia_rtx3050_6gb_mfg3x.ini ^(backup: .bak^)%RST%
+    copy /y "%APP_DIR%presets\persia_nice_30fps_6gb.ini" "!SETTINGS_INI!" >nul 2>&1
+    echo   %GRN%[OK] Applied presets\persia_nice_30fps_6gb.ini ^(backup: .bak^)%RST%
 ) else (
-    call :RUN_PS APPLY_GPU "!SETTINGS_INI!" "NVIDIA|dlss|performance|3x"
+    call :RUN_PS APPLY_GPU "!SETTINGS_INI!" "NVIDIA|dlss|performance|2x"
 )
 timeout /t 1 >nul 2>&1
 exit /b 0

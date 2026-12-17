@@ -1,0 +1,680 @@
+//! Mod vs port hotkey isolation (`Alt + <key>` gate for precompiled ASI/DLL mods).
+//!
+//! When runtime mods (such as `ViceHook.dll` / `Kerosene.asi`) are loaded, their Win32
+//! keyboard/raw-input queries and subclassed window procedures are wrapped via IAT
+//! redirection so mod menu toggle (`Alt+F7`) and navigation (`Alt+Up/Down/Left/Right/
+//! Enter/Backspace/-`) only trigger while `Alt` is held, `Alt+F4`/`Alt+Tab`/`Alt+Esc`
+//! always remain reserved for Windows OS, and port/game hotkeys (`F5..F10`) ignore
+//! `Alt`-modified chords.
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub const VK_BACK: u16 = 0x08;
+pub const VK_TAB: u16 = 0x09;
+pub const VK_RETURN: u16 = 0x0D;
+pub const VK_MENU: u16 = 0x12;
+pub const VK_ESCAPE: u16 = 0x1B;
+pub const VK_SPACE: u16 = 0x20;
+pub const VK_PRIOR: u16 = 0x21;
+pub const VK_NEXT: u16 = 0x22;
+pub const VK_END: u16 = 0x23;
+pub const VK_HOME: u16 = 0x24;
+pub const VK_LEFT: u16 = 0x25;
+pub const VK_UP: u16 = 0x26;
+pub const VK_RIGHT: u16 = 0x27;
+pub const VK_DOWN: u16 = 0x28;
+pub const VK_SNAPSHOT: u16 = 0x2C;
+pub const VK_MULTIPLY: u16 = 0x6A;
+pub const VK_ADD: u16 = 0x6B;
+pub const VK_SUBTRACT: u16 = 0x6D;
+pub const VK_F4: u16 = 0x73;
+pub const VK_F5: u16 = 0x74;
+pub const VK_F6: u16 = 0x75;
+pub const VK_F7: u16 = 0x76;
+pub const VK_F8: u16 = 0x77;
+pub const VK_F9: u16 = 0x78;
+pub const VK_F10: u16 = 0x79;
+pub const VK_F11: u16 = 0x7A;
+pub const VK_LMENU: u16 = 0xA4;
+pub const VK_RMENU: u16 = 0xA5;
+pub const VK_OEM_PLUS: u16 = 0xBB;
+pub const VK_OEM_MINUS: u16 = 0xBD;
+
+static MODS_LOADED: AtomicBool = AtomicBool::new(false);
+
+/// Records whether at least one external mod module was loaded (`LARP_NO_MODS != 1`).
+pub fn set_mods_loaded(loaded: bool) {
+    MODS_LOADED.store(loaded, Ordering::Release);
+    larp_gpu::set_mods_active(loaded);
+}
+
+/// Returns `true` when external mod DLLs/ASIs are loaded in this process.
+pub fn mods_loaded() -> bool {
+    MODS_LOADED.load(Ordering::Acquire)
+}
+
+/// Returns `true` when `Alt` + `vk` is a reserved Windows OS shortcut that must never
+/// be intercepted or treated as a mod hotkey (`Alt+Tab`, `Alt+F4`, `Alt+Esc`, `Alt+Space`,
+/// `Alt+PrintScreen`).
+pub const fn is_os_reserved_alt_combo(vk: u16) -> bool {
+    matches!(vk, VK_TAB | VK_F4 | VK_ESCAPE | VK_SPACE | VK_SNAPSHOT)
+}
+
+/// Virtual keys owned/polled by Kerosene / ASI menus that must require `Alt` held so
+/// bare presses stay with the game and VODKA port.
+pub const fn is_mod_guarded_vkey(vk: u16) -> bool {
+    matches!(
+        vk,
+        VK_BACK
+            | VK_RETURN
+            | VK_PRIOR
+            | VK_NEXT
+            | VK_END
+            | VK_HOME
+            | VK_LEFT
+            | VK_UP
+            | VK_RIGHT
+            | VK_DOWN
+            | 0x60..=0x69
+            | VK_MULTIPLY
+            | VK_ADD
+            | VK_SUBTRACT
+            | VK_F5
+            | VK_F6
+            | VK_F7
+            | VK_F8
+            | VK_F9
+            | VK_F10
+            | VK_F11
+            | VK_OEM_PLUS
+            | VK_OEM_MINUS
+    )
+}
+
+/// Filters Win32 `GetAsyncKeyState` / `GetKeyState` return values seen by loaded mods.
+///
+/// - `VK_F4` always returns `0` (`Alt+F4` is strictly OS Close, never mod menu toggle).
+/// - Mod menu/navigation keys return `0` unless `alt_down` is `true`.
+/// - All other keys (including `VK_MENU` itself and regular keys) pass `raw_state`.
+pub const fn decide_mod_key_state(vk: u16, raw_state: i16, alt_down: bool) -> i16 {
+    if vk == VK_F4 {
+        return 0;
+    }
+    if is_mod_guarded_vkey(vk) && !alt_down {
+        return 0;
+    }
+    raw_state
+}
+
+/// Returns `true` when `vk` may be processed by port hotkeys (`F5..F10`, overlay, F10 menu,
+/// fallback pad/menu keys). While `Alt` is held, port/menu keys ignore the chord so `Alt+*`
+/// routes cleanly to the mod menu instead of triggering both layers simultaneously.
+pub const fn decide_port_hotkey_allowed(vk: u8, alt_down: bool) -> bool {
+    if !alt_down {
+        return true;
+    }
+    !matches!(
+        vk as u16,
+        VK_BACK
+            | VK_TAB
+            | VK_RETURN
+            | VK_ESCAPE
+            | VK_PRIOR
+            | VK_NEXT
+            | VK_END
+            | VK_HOME
+            | VK_LEFT
+            | VK_UP
+            | VK_RIGHT
+            | VK_DOWN
+            | VK_MULTIPLY
+            | VK_ADD
+            | VK_SUBTRACT
+            | VK_F4
+            | VK_F5
+            | VK_F6
+            | VK_F7
+            | VK_F8
+            | VK_F9
+            | VK_F10
+            | VK_F11
+            | VK_OEM_PLUS
+            | VK_OEM_MINUS
+    )
+}
+
+/// Returns `true` if `Alt+Enter` should toggle DXGI borderless fullscreen (disabled while
+/// mods are loaded so `Alt+Enter` cleanly acts as mod-menu Confirm).
+pub const fn should_allow_borderless_alt_enter(mods_active: bool) -> bool {
+    !mods_active
+}
+
+/// Queries live OS `Alt` key state on Windows.
+pub fn host_alt_down() -> bool {
+    #[cfg(windows)]
+    {
+        // SAFETY: plain read-only Win32 key-state query.
+        unsafe {
+            windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(i32::from(VK_MENU))
+                < 0
+                || windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(i32::from(
+                    VK_LMENU,
+                )) < 0
+                || windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(i32::from(
+                    VK_RMENU,
+                )) < 0
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::*;
+    use std::ffi::{CStr, c_void};
+    use std::ptr::{copy_nonoverlapping, null_mut};
+    use std::sync::Mutex;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetModuleFileNameW, LoadLibraryA, LoadLibraryExA, LoadLibraryExW, LoadLibraryW,
+    };
+    use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
+    use windows_sys::Win32::UI::Input::{GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTHEADER, RID_INPUT, RIM_TYPEKEYBOARD};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, GetKeyState, GetKeyboardState,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CallWindowProcA, CallWindowProcW, GWLP_WNDPROC, SetWindowLongPtrA, SetWindowLongPtrW,
+        WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDPROC,
+    };
+
+    #[derive(Clone, Copy)]
+    struct SubclassEntry {
+        hwnd: usize,
+        mod_proc: usize,
+        prev_proc: usize,
+        wide: bool,
+    }
+
+    static SUBCLASSES: Mutex<Vec<SubclassEntry>> = Mutex::new(Vec::new());
+
+    fn push_subclass(entry: SubclassEntry) {
+        let mut list = SUBCLASSES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = list.iter_mut().find(|e| e.hwnd == entry.hwnd) {
+            *existing = entry;
+        } else {
+            list.push(entry);
+        }
+    }
+
+    fn find_subclass(hwnd: HWND) -> Option<SubclassEntry> {
+        let list = SUBCLASSES.lock().unwrap_or_else(|e| e.into_inner());
+        list.iter().copied().find(|e| e.hwnd == hwnd as usize)
+    }
+
+    extern "system" fn mod_get_async_key_state(vkey: i32) -> i16 {
+        // SAFETY: standard Win32 key query.
+        let raw = unsafe { GetAsyncKeyState(vkey) };
+        let vk = u16::try_from(vkey).unwrap_or(0);
+        decide_mod_key_state(vk, raw, host_alt_down())
+    }
+
+    extern "system" fn mod_get_key_state(vkey: i32) -> i16 {
+        // SAFETY: standard Win32 key query.
+        let raw = unsafe { GetKeyState(vkey) };
+        let vk = u16::try_from(vkey).unwrap_or(0);
+        let alt_sync = unsafe { GetKeyState(i32::from(VK_MENU)) < 0 } || host_alt_down();
+        decide_mod_key_state(vk, raw, alt_sync)
+    }
+
+    extern "system" fn mod_get_keyboard_state(lp_key_state: *mut u8) -> i32 {
+        // SAFETY: forwarded caller buffer of 256 bytes validated by GetKeyboardState.
+        let ok = unsafe { GetKeyboardState(lp_key_state) };
+        if ok != 0 && !lp_key_state.is_null() {
+            // SAFETY: `GetKeyboardState` always populates a 256-byte array on success.
+            let keys = unsafe { std::slice::from_raw_parts_mut(lp_key_state, 256) };
+            let alt_down = (keys[usize::from(VK_MENU)] & 0x80) != 0
+                || (keys[usize::from(VK_LMENU)] & 0x80) != 0
+                || (keys[usize::from(VK_RMENU)] & 0x80) != 0
+                || host_alt_down();
+            keys[usize::from(VK_F4)] &= !0x81;
+            if !alt_down {
+                for (vk, state) in keys.iter_mut().enumerate() {
+                    if is_mod_guarded_vkey(vk as u16) {
+                        *state &= !0x81;
+                    }
+                }
+            }
+        }
+        ok
+    }
+
+    extern "system" fn mod_get_raw_input_data(
+        h_raw_input: HRAWINPUT,
+        ui_command: u32,
+        p_data: *mut c_void,
+        pcb_size: *mut u32,
+        cb_size_header: u32,
+    ) -> u32 {
+        // SAFETY: standard Win32 GetRawInputData call.
+        let res = unsafe { GetRawInputData(h_raw_input, ui_command, p_data, pcb_size, cb_size_header) };
+        if res != u32::MAX
+            && ui_command == RID_INPUT
+            && !p_data.is_null()
+            && (res as usize) >= std::mem::size_of::<RAWINPUTHEADER>()
+        {
+            // SAFETY: `res` bytes initialized by GetRawInputData starting with RAWINPUT.
+            unsafe {
+                let raw = &mut *(p_data.cast::<RAWINPUT>());
+                if raw.header.dwType == RIM_TYPEKEYBOARD
+                    && (res as usize) >= std::mem::size_of::<RAWINPUT>()
+                {
+                    let vk = raw.data.keyboard.VKey;
+                    if vk == VK_F4 || (is_mod_guarded_vkey(vk) && !host_alt_down()) {
+                        raw.data.keyboard.VKey = 0;
+                    }
+                }
+            }
+        }
+        res
+    }
+
+    extern "system" fn filtered_mod_wndproc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        let Some(entry) = find_subclass(hwnd) else {
+            return 0;
+        };
+        let call_prev = |m: u32, wp: WPARAM, lp: LPARAM| unsafe {
+            let proc_fn: WNDPROC = std::mem::transmute(entry.prev_proc);
+            if entry.wide {
+                CallWindowProcW(proc_fn, hwnd, m, wp, lp)
+            } else {
+                CallWindowProcA(proc_fn, hwnd, m, wp, lp)
+            }
+        };
+        let call_mod = |m: u32, wp: WPARAM, lp: LPARAM| unsafe {
+            let proc_fn: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT =
+                std::mem::transmute(entry.mod_proc);
+            proc_fn(hwnd, m, wp, lp)
+        };
+        let vk = u16::try_from(wparam & 0xFFFF).unwrap_or(0);
+        let alt_down = ((lparam & (1 << 29)) != 0) || host_alt_down();
+        match msg {
+            WM_KEYDOWN | WM_KEYUP | WM_CHAR => {
+                if vk == VK_F4 || (is_mod_guarded_vkey(vk) && !alt_down) {
+                    return call_prev(msg, wparam, lparam);
+                }
+            }
+            WM_SYSKEYDOWN | WM_SYSKEYUP | WM_SYSCHAR => {
+                if is_os_reserved_alt_combo(vk) {
+                    return call_prev(msg, wparam, lparam);
+                }
+                if is_mod_guarded_vkey(vk) && alt_down {
+                    // Forward both natively and ensure mod handles it without triggering OS bells.
+                    return call_mod(msg, wparam, lparam);
+                }
+            }
+            _ => {}
+        }
+        call_mod(msg, wparam, lparam)
+    }
+
+    extern "system" fn mod_set_window_long_ptr_w(
+        hwnd: HWND,
+        n_index: i32,
+        dw_new_long: isize,
+    ) -> isize {
+        if n_index == GWLP_WNDPROC && dw_new_long != 0 {
+            // SAFETY: replacing window proc with filtering trampoline on live HWND.
+            let prev = unsafe {
+                SetWindowLongPtrW(
+                    hwnd,
+                    GWLP_WNDPROC,
+                    filtered_mod_wndproc as *const () as isize,
+                )
+            };
+            push_subclass(SubclassEntry {
+                hwnd: hwnd as usize,
+                mod_proc: dw_new_long as usize,
+                prev_proc: prev as usize,
+                wide: true,
+            });
+            return prev;
+        }
+        // SAFETY: forwarded unmodified.
+        unsafe { SetWindowLongPtrW(hwnd, n_index, dw_new_long) }
+    }
+
+    extern "system" fn mod_set_window_long_ptr_a(
+        hwnd: HWND,
+        n_index: i32,
+        dw_new_long: isize,
+    ) -> isize {
+        if n_index == GWLP_WNDPROC && dw_new_long != 0 {
+            // SAFETY: replacing window proc with filtering trampoline on live HWND.
+            let prev = unsafe {
+                SetWindowLongPtrA(
+                    hwnd,
+                    GWLP_WNDPROC,
+                    filtered_mod_wndproc as *const () as isize,
+                )
+            };
+            push_subclass(SubclassEntry {
+                hwnd: hwnd as usize,
+                mod_proc: dw_new_long as usize,
+                prev_proc: prev as usize,
+                wide: false,
+            });
+            return prev;
+        }
+        // SAFETY: forwarded unmodified.
+        unsafe { SetWindowLongPtrA(hwnd, n_index, dw_new_long) }
+    }
+
+    fn hook_if_mod_handle(handle: *mut c_void) {
+        if handle.is_null() {
+            return;
+        }
+        let mut buf = [0u16; 512];
+        // SAFETY: handle is a live HMODULE returned by LoadLibrary*.
+        let len = unsafe { GetModuleFileNameW(handle, buf.as_mut_ptr(), buf.len() as u32) };
+        if len == 0 {
+            return;
+        }
+        let path_str = String::from_utf16_lossy(&buf[..len as usize]);
+        let lower = path_str.to_ascii_lowercase();
+        if lower.ends_with(".asi") || lower.contains("\\mods\\") || lower.contains("/mods/") {
+            install_for_module(handle, Path::new(&path_str));
+        }
+    }
+
+    extern "system" fn mod_load_library_w(name: *const u16) -> *mut c_void {
+        // SAFETY: forwarded to system LoadLibraryW.
+        let handle = unsafe { LoadLibraryW(name) };
+        hook_if_mod_handle(handle);
+        handle
+    }
+
+    extern "system" fn mod_load_library_a(name: *const i8) -> *mut c_void {
+        // SAFETY: forwarded to system LoadLibraryA.
+        let handle = unsafe { LoadLibraryA(name.cast()) };
+        hook_if_mod_handle(handle);
+        handle
+    }
+
+    extern "system" fn mod_load_library_ex_w(
+        name: *const u16,
+        file: *mut c_void,
+        flags: u32,
+    ) -> *mut c_void {
+        // SAFETY: forwarded to system LoadLibraryExW.
+        let handle = unsafe { LoadLibraryExW(name, file, flags) };
+        hook_if_mod_handle(handle);
+        handle
+    }
+
+    extern "system" fn mod_load_library_ex_a(
+        name: *const i8,
+        file: *mut c_void,
+        flags: u32,
+    ) -> *mut c_void {
+        // SAFETY: forwarded to system LoadLibraryExA.
+        let handle = unsafe { LoadLibraryExA(name.cast(), file, flags) };
+        hook_if_mod_handle(handle);
+        handle
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct ImportDescriptor {
+        original_first_thunk: u32,
+        time_date_stamp: u32,
+        forwarder_chain: u32,
+        name: u32,
+        first_thunk: u32,
+    }
+
+    fn read_u16(base: *const u8, off: usize) -> u16 {
+        let mut bytes = [0u8; 2];
+        // SAFETY: caller verifies `off + 2 <= image_size`.
+        unsafe { copy_nonoverlapping(base.add(off), bytes.as_mut_ptr(), 2) };
+        u16::from_le_bytes(bytes)
+    }
+
+    fn read_u32(base: *const u8, off: usize) -> u32 {
+        let mut bytes = [0u8; 4];
+        // SAFETY: caller verifies `off + 4 <= image_size`.
+        unsafe { copy_nonoverlapping(base.add(off), bytes.as_mut_ptr(), 4) };
+        u32::from_le_bytes(bytes)
+    }
+
+    pub fn install_for_module(module: *mut c_void, path: &Path) {
+        if module.is_null() {
+            return;
+        }
+        let base = module.cast::<u8>();
+        // SAFETY: parsing PE64 headers of a loaded module mapped in this process.
+        unsafe {
+            if read_u16(base, 0) != 0x5A4D {
+                return;
+            }
+            let e_lfanew = read_u32(base, 0x3C) as usize;
+            if e_lfanew > 0x4000 || read_u32(base, e_lfanew) != 0x0000_4550 {
+                return;
+            }
+            let opt = e_lfanew + 24;
+            if read_u16(base, opt) != 0x020B {
+                return;
+            }
+            let size_of_image = read_u32(base, opt + 56) as usize;
+            let import_rva = read_u32(base, opt + 120) as usize;
+            let import_size = read_u32(base, opt + 124) as usize;
+            if import_rva == 0
+                || import_size == 0
+                || import_rva + std::mem::size_of::<ImportDescriptor>() > size_of_image
+            {
+                return;
+            }
+            let mut desc_off = import_rva;
+            let mut patched = 0usize;
+            while desc_off + std::mem::size_of::<ImportDescriptor>() <= size_of_image {
+                let mut desc = ImportDescriptor {
+                    original_first_thunk: 0,
+                    time_date_stamp: 0,
+                    forwarder_chain: 0,
+                    name: 0,
+                    first_thunk: 0,
+                };
+                copy_nonoverlapping(
+                    base.add(desc_off),
+                    (&raw mut desc).cast::<u8>(),
+                    std::mem::size_of::<ImportDescriptor>(),
+                );
+                desc_off += std::mem::size_of::<ImportDescriptor>();
+                if desc.name == 0 || desc.first_thunk == 0 {
+                    break;
+                }
+                let name_rva = desc.name as usize;
+                if name_rva >= size_of_image {
+                    continue;
+                }
+                let Ok(dll_name) = CStr::from_ptr(base.add(name_rva).cast()).to_str() else {
+                    continue;
+                };
+                let dll_lower = dll_name.to_ascii_lowercase();
+                let is_user32 = dll_lower == "user32.dll";
+                let is_kernel32 = dll_lower == "kernel32.dll"
+                    || dll_lower.starts_with("api-ms-win-core-libraryloader-");
+                if !is_user32 && !is_kernel32 {
+                    continue;
+                }
+                let ilt_rva = if desc.original_first_thunk != 0 {
+                    desc.original_first_thunk as usize
+                } else {
+                    desc.first_thunk as usize
+                };
+                let iat_rva = desc.first_thunk as usize;
+                let mut idx = 0usize;
+                loop {
+                    let ilt_off = ilt_rva + idx * 8;
+                    let iat_off = iat_rva + idx * 8;
+                    if ilt_off + 8 > size_of_image || iat_off + 8 > size_of_image {
+                        break;
+                    }
+                    let ilt_val = *(base.add(ilt_off).cast::<u64>());
+                    if ilt_val == 0 {
+                        break;
+                    }
+                    idx += 1;
+                    if (ilt_val & (1u64 << 63)) != 0 {
+                        continue;
+                    }
+                    let hint_rva = (ilt_val & 0x7FFF_FFFF) as usize;
+                    if hint_rva + 3 >= size_of_image {
+                        continue;
+                    }
+                    let fn_name = CStr::from_ptr(base.add(hint_rva + 2).cast()).to_bytes();
+                    let replacement: Option<usize> = if is_user32 {
+                        match fn_name {
+                            b"GetAsyncKeyState" => Some(mod_get_async_key_state as *const () as usize),
+                            b"GetKeyState" => Some(mod_get_key_state as *const () as usize),
+                            b"GetKeyboardState" => Some(mod_get_keyboard_state as *const () as usize),
+                            b"GetRawInputData" => Some(mod_get_raw_input_data as *const () as usize),
+                            b"SetWindowLongPtrW" => {
+                                Some(mod_set_window_long_ptr_w as *const () as usize)
+                            }
+                            b"SetWindowLongPtrA" => {
+                                Some(mod_set_window_long_ptr_a as *const () as usize)
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        match fn_name {
+                            b"LoadLibraryW" => Some(mod_load_library_w as *const () as usize),
+                            b"LoadLibraryA" => Some(mod_load_library_a as *const () as usize),
+                            b"LoadLibraryExW" => Some(mod_load_library_ex_w as *const () as usize),
+                            b"LoadLibraryExA" => Some(mod_load_library_ex_a as *const () as usize),
+                            _ => None,
+                        }
+                    };
+                    let Some(target_fn) = replacement else {
+                        continue;
+                    };
+                    let slot = base.add(iat_off).cast::<usize>();
+                    let mut old_prot = 0u32;
+                    if VirtualProtect(
+                        slot.cast::<c_void>(),
+                        std::mem::size_of::<usize>(),
+                        PAGE_READWRITE,
+                        &mut old_prot,
+                    ) != 0
+                    {
+                        *slot = target_fn;
+                        let mut dummy = 0u32;
+                        let _ = VirtualProtect(
+                            slot.cast::<c_void>(),
+                            std::mem::size_of::<usize>(),
+                            old_prot,
+                            &mut dummy,
+                        );
+                        patched += 1;
+                    }
+                }
+            }
+            let _ = (patched, null_mut::<c_void>());
+            if patched > 0 {
+                set_mods_loaded(true);
+                tracing::info!(
+                    module = %path.display(),
+                    patched,
+                    "mod hotkeys: isolated Win32 keyboard/menu inputs under Alt+<key>"
+                );
+            }
+        }
+    }
+}
+
+/// Installs Win32 keyboard/hotkey isolation (`Alt + <key>`) on a loaded mod module's IAT.
+pub fn install_for_module(module: *mut std::ffi::c_void, path: &Path) {
+    #[cfg(windows)]
+    imp::install_for_module(module, path);
+    #[cfg(not(windows))]
+    let _ = (module, path);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mod_hotkeys_require_alt_and_never_accept_f4() {
+        for vk in [
+            VK_F7,
+            VK_UP,
+            VK_DOWN,
+            VK_LEFT,
+            VK_RIGHT,
+            VK_RETURN,
+            VK_BACK,
+            VK_OEM_MINUS,
+            VK_SUBTRACT,
+        ] {
+            // Bare presses must be suppressed for mods.
+            assert_eq!(decide_mod_key_state(vk, -32768, false), 0, "vk {vk:#x}");
+            // Alt-held presses must pass through to mods.
+            assert_eq!(decide_mod_key_state(vk, -32768, true), -32768, "vk {vk:#x}");
+        }
+        // Alt+F4 and bare F4 are strictly blocked from mod menu toggles (OS reserved).
+        assert_eq!(decide_mod_key_state(VK_F4, -32768, false), 0);
+        assert_eq!(decide_mod_key_state(VK_F4, -32768, true), 0);
+        // VK_MENU itself passes raw state normally.
+        assert_eq!(decide_mod_key_state(VK_MENU, -32768, false), -32768);
+        assert_eq!(decide_mod_key_state(VK_MENU, -32768, true), -32768);
+    }
+
+    #[test]
+    fn os_reserved_combos_are_always_preserved() {
+        assert!(is_os_reserved_alt_combo(VK_TAB));
+        assert!(is_os_reserved_alt_combo(VK_F4));
+        assert!(is_os_reserved_alt_combo(VK_ESCAPE));
+        assert!(!is_os_reserved_alt_combo(VK_F7));
+        assert!(!is_os_reserved_alt_combo(VK_RETURN));
+    }
+
+    #[test]
+    fn port_hotkeys_ignore_alt_chords_but_work_without_alt() {
+        for vk in [
+            VK_F9 as u8,
+            VK_F10 as u8,
+            VK_F7 as u8,
+            VK_F5 as u8,
+            VK_F6 as u8,
+            VK_F8 as u8,
+            VK_UP as u8,
+            VK_DOWN as u8,
+            VK_RETURN as u8,
+            VK_BACK as u8,
+            VK_OEM_MINUS as u8,
+        ] {
+            assert!(decide_port_hotkey_allowed(vk, false));
+            assert!(!decide_port_hotkey_allowed(vk, true));
+        }
+        // Non-hotkey gameplay movement keys remain unaffected even with Alt.
+        assert!(decide_port_hotkey_allowed(b'W', true));
+        assert!(decide_port_hotkey_allowed(b'D', true));
+    }
+
+    #[test]
+    fn borderless_alt_enter_disabled_when_mods_loaded() {
+        assert!(should_allow_borderless_alt_enter(false));
+        assert!(!should_allow_borderless_alt_enter(true));
+    }
+}
