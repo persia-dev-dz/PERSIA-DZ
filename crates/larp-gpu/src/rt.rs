@@ -9275,11 +9275,10 @@ fn persia_rt_throttle_enabled() -> bool {
     parse_persia_rt_throttle(raw.as_deref(), crate::profile::is_persia())
 }
 
-fn parse_persia_rt_compact(raw: Option<&str>, persia_active: bool) -> bool {
+fn parse_persia_rt_compact(raw: Option<&str>, _persia_active: bool) -> bool {
     match raw.map(str::trim) {
-        Some("0" | "off" | "false" | "OFF" | "FALSE") => false,
         Some("1" | "on" | "true" | "ON" | "TRUE") => true,
-        _ => persia_active,
+        _ => false,
     }
 }
 
@@ -9324,8 +9323,9 @@ mod persia_rt_throttle_tests {
     #[test]
     fn rt_compact_minimize_memory_applies_only_to_static_blas() {
         assert!(!parse_persia_rt_compact(None, false));
-        assert!(parse_persia_rt_compact(None, true));
+        assert!(!parse_persia_rt_compact(None, true));
         assert!(parse_persia_rt_compact(Some("1"), false));
+        assert!(parse_persia_rt_compact(Some("1"), true));
         assert!(!parse_persia_rt_compact(Some("0"), true));
 
         let min_mem = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_MINIMIZE_MEMORY.0 as u32;
