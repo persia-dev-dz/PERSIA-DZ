@@ -326,6 +326,10 @@ pub fn run(
     // textures, including the first water readback. Stop before spawn_main
     // with the original initialization error instead of aborting there.
     larp_gpu::require_gameplay_device().map_err(anyhow::Error::msg)?;
+    if let Some(summary) = larp_gpu::profile::startup_summary() {
+        println!("{summary}");
+        tracing::info!("{summary}");
+    }
     crate::translate::activate_startup_journal(temp.with_file_name("crashes.log"))?;
     apply_denoiser_patches(&hash, image.base(), rr_at_start);
     crate::hooks::view_pool_free(&hash, image.base());

@@ -2057,6 +2057,9 @@ extern "system" fn clear_rtv(
     // SAFETY: an open list, a fresh view of a live texture.
     unsafe {
         uses(list, record.resource, RENDER_TARGET);
+        if rects.is_none() && persia_discard_rt_enabled() && texture.GetDesc().Dimension != windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DIMENSION_BUFFER {
+            list.list.DiscardResource(&*texture, None);
+        }
         list.list.ClearRenderTargetView(rtv, color, rects);
     }
 }
@@ -3711,4 +3714,28 @@ mod lease_tests {
         assert!(leases.iter().all(|lease| lease.upgrade().is_none()));
         assert!(back.recorded.get_mut().unwrap().taken, "no reset was needed");
     }
+
+    #[test]
+    fn persia_discard_rt_defaults_on_for_persia_and_allows_opt_out() {
+        assert!(!super::parse_persia_discard_rt(None, false));
+        assert!(super::parse_persia_discard_rt(None, true));
+        assert!(!super::parse_persia_discard_rt(Some("0"), true));
+        assert!(super::parse_persia_discard_rt(Some("1"), false));
+    }
+}
+
+fn parse_persia_discard_rt(raw: Option<&str>, persia_active: bool) -> bool {
+    match raw.map(str::trim) {
+        Some("0" | "off" | "false" | "OFF" | "FALSE") => false,
+        Some("1" | "on" | "true" | "ON" | "TRUE") => true,
+        _ => persia_active,
+    }
+}
+
+fn persia_discard_rt_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let raw = std::env::var("LARP_PERSIA_DISCARD_RT").ok();
+        parse_persia_discard_rt(raw.as_deref(), crate::profile::is_persia())
+    })
 }

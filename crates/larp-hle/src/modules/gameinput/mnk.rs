@@ -2946,7 +2946,7 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: 
     match message {
         wm::WM_KEYDOWN => {
             let is_repeat = (lparam & (1 << 30)) != 0;
-            if !is_repeat && !MENU_OPEN.load(Relaxed) {
+            if !is_repeat && !MENU_OPEN.load(Relaxed) && !crate::mod_hotkeys::host_alt_down() {
                 match wparam {
                     0x74 /* VK_F5 */ => {
                         let next = !FORCE_ON_FOOT_MODE.fetch_xor(true, std::sync::atomic::Ordering::SeqCst);

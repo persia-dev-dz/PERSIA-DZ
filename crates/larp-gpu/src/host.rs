@@ -2708,6 +2708,18 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
             .CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, (&raw mut o1).cast(), size_of_val(&o1) as u32)
             .is_ok()
             .then_some(o1.WaveLaneCountMax);
+        let mut o5 = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
+        let _ = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, (&raw mut o5).cast(), size_of_val(&o5) as u32);
+        let mut o6 = D3D12_FEATURE_DATA_D3D12_OPTIONS6::default();
+        let _ = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, (&raw mut o6).cast(), size_of_val(&o6) as u32);
+        let mut o7 = D3D12_FEATURE_DATA_D3D12_OPTIONS7::default();
+        let _ = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, (&raw mut o7).cast(), size_of_val(&o7) as u32);
+        if usage == HostUse::Gameplay {
+            crate::profile::init_from_host(&device, adapter.as_ref(), &desc, &o1, &o5, &o6, &o7);
+            if let Some(ref a) = adapter {
+                crate::vram_budget::try_init_monitor(a);
+            }
+        }
         // Selection already excludes software adapters. Keep display labels
         // separate from the raw optional policy input, including a raw zero.
         let (umd, driver_source) = if on_wine() {
@@ -12953,9 +12965,16 @@ impl Host {
         // Uploads into title texture objects at the title's events
         // (`crate::texevents`, the video planes): on the queue ahead of
         // every list of this submission.
+        let watch_copy_t0 = crate::frame_pacer::cpu_profile_enabled().then(std::time::Instant::now);
         self.object_send(this_submission, prelude_sends.as_mut());
         // The ranges shaders write are counted for it (with the relay).
         crate::shadow::preparing(this_submission);
+        if let Some(t0) = watch_copy_t0 {
+            crate::frame_pacer::record_cpu_stage_us(
+                crate::frame_pacer::CpuStage::WatchCopy,
+                t0.elapsed().as_micros() as u64,
+            );
+        }
         let started = std::time::Instant::now();
         note_hitch_us(HITCH_PRE_PREP, (started - locked).as_micros() as u64);
         #[cfg(feature = "diagnostics")]
@@ -13390,6 +13409,7 @@ impl Host {
         if late {
             crate::submitzones::to(crate::submitzones::Place::Execute);
             let mut split_prelude = false;
+            let submit_t0 = crate::frame_pacer::cpu_profile_enabled().then(std::time::Instant::now);
             let signalled = crate::submitzones::host(|| {
                 // The compute queue's lists and the relay's fetch go to the
                 // queues one at a time ([`Host::behind_fetch`]).
@@ -13409,6 +13429,17 @@ impl Host {
                 // A group that would end with the submission's last list
                 // is the submission itself.
                 ends.retain(|&end| end < lists.len());
+                // Arm full-frame GPU timestamp on the first title Graphics batch of the frame.
+                if !own
+                    && queue == crate::queues::GRAPHICS
+                    && !lists.is_empty()
+                    && let Some(start_cmd) = crate::frame_pacer::take_graphics_frame_start_list()
+                {
+                    lists.insert(0, Some(start_cmd));
+                    for end in &mut ends {
+                        *end += 1;
+                    }
+                }
                 // Behind every copy the copy queue was sent so far, whichever
                 // thread queued it: the lists may read what any of them copies,
                 // AND `pieces_send`/`small_send`/`heap_send` (which run even on
@@ -13429,6 +13460,12 @@ impl Host {
             ends.clear();
             SUBMIT_ENDS.set(ends);
             crate::submitzones::to(crate::submitzones::Place::After);
+            if let Some(t0) = submit_t0 {
+                crate::frame_pacer::record_cpu_stage_us(
+                    crate::frame_pacer::CpuStage::SubmitPresent,
+                    t0.elapsed().as_micros() as u64,
+                );
+            }
             let (marks, fence) = signal_result(
                 signalled,
                 // SAFETY: a plain query on the device that submitted these runs.
@@ -13444,24 +13481,46 @@ impl Host {
             if defer_sends_signal {
                 self.sends_at.store(mark, Ordering::Release);
             }
-            let mut closed: Vec<Closed> = Vec::new();
-            let mut backs = Vec::new();
-            let mut writes = Vec::new();
+            let mut closed: Vec<Closed> = Vec::with_capacity(runs.len().min(16));
+            let mut backs = Vec::with_capacity(runs.len().min(32));
+            let mut writes = Vec::with_capacity(runs.len().min(32));
+            let mut closed_idx: std::collections::HashMap<(usize, usize), usize> =
+                std::collections::HashMap::new();
             let mut group = 0;
             for list in runs {
                 if list.has_dirty(DIRTY_CARD_CLOSED) {
                     for (copy, address, len, from) in list.card_closed.lock().unwrap_or_else(|e| e.into_inner()).iter() {
                         let range = (*address, *address + *len);
-                        match closed
-                            .iter_mut()
-                            .find(|(c, _, f)| std::sync::Arc::ptr_eq(c, copy) && std::sync::Arc::ptr_eq(f, from))
-                        {
-                            Some((_, ranges, _)) => {
+                        let key = (std::sync::Arc::as_ptr(copy) as usize, std::sync::Arc::as_ptr(from) as usize);
+                        let found = if closed.len() >= 8 {
+                            if closed_idx.is_empty() {
+                                for (idx, (c, _, f)) in closed.iter().enumerate() {
+                                    closed_idx.insert(
+                                        (std::sync::Arc::as_ptr(c) as usize, std::sync::Arc::as_ptr(f) as usize),
+                                        idx,
+                                    );
+                                }
+                            }
+                            closed_idx.get(&key).copied()
+                        } else {
+                            closed
+                                .iter()
+                                .position(|(c, _, f)| std::sync::Arc::ptr_eq(c, copy) && std::sync::Arc::ptr_eq(f, from))
+                        };
+                        match found {
+                            Some(idx) => {
+                                let ranges = &mut closed[idx].1;
                                 if !ranges.contains(&range) {
                                     ranges.push(range);
                                 }
                             }
-                            None => closed.push((copy.clone(), vec![range], from.clone())),
+                            None => {
+                                let idx = closed.len();
+                                closed.push((copy.clone(), vec![range], from.clone()));
+                                if !closed_idx.is_empty() {
+                                    closed_idx.insert(key, idx);
+                                }
+                            }
                         }
                     }
                 }
@@ -13481,6 +13540,7 @@ impl Host {
             let prep_us = (prepared - started).saturating_sub(settled).as_micros() as u64;
             SUBMISSION_US[0].fetch_add(prep_us, Ordering::Relaxed);
             note_hitch_us(HITCH_PREP, prep_us);
+            crate::frame_pacer::record_cpu_stage_us(crate::frame_pacer::CpuStage::Record, prep_us);
             submitting(0, 0);
             #[cfg(feature = "diagnostics")]
             crate::copystat::submission_ends(lock, before);
@@ -13616,6 +13676,7 @@ impl Host {
         SUBMISSION_US[1].fetch_add(gpu_us, Ordering::Relaxed);
         note_hitch_us(HITCH_PREP, prep_us);
         note_hitch_us(HITCH_GPU_WAIT, gpu_us);
+        crate::frame_pacer::record_cpu_stage_us(crate::frame_pacer::CpuStage::Record, prep_us);
         #[cfg(feature = "diagnostics")]
         crate::copystat::card_waited(gpu.as_micros() as u64, || {
             let pipelines: std::collections::BTreeSet<String> = runs
@@ -17075,7 +17136,15 @@ static TEARING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// The swap chain's flags, at its making and at every resize (which must
 /// name them again).
 fn swap_chain_flags() -> DXGI_SWAP_CHAIN_FLAG {
-    if TEARING.load(Ordering::Relaxed) { DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING } else { DXGI_SWAP_CHAIN_FLAG(0) }
+    let mut flags = if TEARING.load(Ordering::Relaxed) {
+        DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING
+    } else {
+        DXGI_SWAP_CHAIN_FLAG(0)
+    };
+    if crate::frame_pacer::is_swapchain_waitable() {
+        flags |= DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+    }
+    flags
 }
 
 /// The flags of a present at interval 0 ([`TEARING`]).
@@ -17097,9 +17166,26 @@ pub(crate) fn vsync_requested() -> bool {
 /// When `LARP_VSYNC=1`, uses `Present(1, 0)` on plain/FSR/XeSS paths and on
 /// Streamline DLSS-G when `is_vsync_support_available` is supported (falling
 /// back to `Present(0, 0)` if Streamline explicitly reports VSync unsupported).
+/// Opt-in tearing override (`LARP_PERSIA_TEARING=1`) for `PERSIA_6GB_16GB`;
+/// defaults to `false` so non-FG frames present tear-free via `Present(1, 0)`.
+fn persia_tearing_enabled() -> bool {
+    static TEARING_OPT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TEARING_OPT.get_or_init(|| {
+        std::env::var("LARP_PERSIA_TEARING")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"))
+    })
+}
+
 pub(crate) fn present_params() -> (u32, DXGI_PRESENT) {
-    if vsync_requested() {
-        if crate::streamline::active()
+    if vsync_requested()
+        || (crate::profile::is_persia()
+            && !persia_tearing_enabled()
+            && !crate::streamline::active()
+            && !crate::xefg::on())
+    {
+        if vsync_requested()
+            && crate::streamline::active()
             && crate::dlssfg::dlss_wanted()
             && crate::streamline::dlssg_vsync_supported() == Some(false)
         {
@@ -17119,6 +17205,7 @@ pub(crate) fn present_params() -> (u32, DXGI_PRESENT) {
 
 struct Presenter {
     swap_chain: IDXGISwapChain3,
+    waitable: Option<crate::frame_pacer::WaitableHandle>,
     width: u32,
     height: u32,
     format: DXGI_FORMAT,
@@ -17129,6 +17216,7 @@ struct Presenter {
     ahead: Vec<(HostList, u64)>,
     hwnd: HWND,
     meter: Meter,
+    last_present: std::time::Instant,
 }
 
 /// The profiler's plots (`larp_tracy`), at each present: the frame's
@@ -17927,11 +18015,30 @@ impl Host {
         let xefg = crate::xefg::presents();
         let dlssfg_t0 = std::time::Instant::now();
         let dlssfg_presented = !xefg && crate::dlssfg::present(self, &p.swap_chain, shown, &laid, size, size, format, read_now);
-        note_hitch_us(HITCH_DLSSFG, dlssfg_t0.elapsed().as_micros() as u64);
+        let dlssfg_us = dlssfg_t0.elapsed().as_micros() as u64;
+        note_hitch_us(HITCH_DLSSFG, dlssfg_us);
+        crate::frame_pacer::record_cpu_stage_us(crate::frame_pacer::CpuStage::SubmitPresent, dlssfg_us);
         if dlssfg_presented {
+            crate::frame_pacer::poll_completed_gpu_frames();
+            crate::dlss::step_drs(crate::frame_pacer::last_gpu_us());
+            let pace_snap = crate::frame_pacer::snapshot();
+            crate::vram_budget::maybe_trim_on_pressure(
+                pace_snap.shared_mb << 20,
+                pace_snap.vram_used_mb << 20,
+                pace_snap.vram_budget_mb << 20,
+            );
+            crate::frame_pacer::record_cpu_frame_us(p.last_present.elapsed().as_micros() as u64);
+            crate::frame_pacer::finish_cpu_profile_frame();
+            p.last_present = std::time::Instant::now();
             p.meter.frame(p.hwnd);
             return Some(false);
         }
+        if !xefg
+            && let Some(waitable) = p.waitable.as_ref()
+        {
+            waitable.wait(34);
+        }
+        crate::frame_pacer::poll_completed_gpu_frames();
         // SAFETY: our swap chain, list and a live source texture.
         unsafe {
             let index = p.swap_chain.GetCurrentBackBufferIndex();
@@ -17964,6 +18071,7 @@ impl Host {
             }
             copy.note_gpu_work();
             let list = &copy.list;
+            crate::frame_pacer::ensure_graphics_frame_started(list);
             // Its card time under its own name; it goes with the
             // submission made of it below (`crate::cardzones::layer`).
             crate::cardzones::layer(list, false, "layer: the present's copy");
@@ -18055,6 +18163,7 @@ impl Host {
                 list.ResourceBarrier(&[transition(&back, state, D3D12_RESOURCE_STATE_PRESENT)]);
             }
             crate::cardzones::layer_close(list);
+            let gpu_timer_slot = crate::frame_pacer::record_graphics_frame_end(list);
             copy.close();
             let flown = match slot {
                 Some(i) => {
@@ -18067,6 +18176,12 @@ impl Host {
                     0
                 }
             };
+            let done_fence = self.signalled[crate::queues::GRAPHICS].load(Ordering::Acquire);
+            crate::frame_pacer::finish_graphics_frame_submit(
+                gpu_timer_slot,
+                &self.fences[crate::queues::GRAPHICS],
+                done_fence,
+            );
             #[cfg(feature = "diagnostics")]
             crate::passrec::rows_sent(rows, flown);
             if let Some(panel) = overlay {
@@ -18092,7 +18207,10 @@ impl Host {
                 let (sync_interval, flags) = present_params();
                 let present_t0 = std::time::Instant::now();
                 presented(p.swap_chain.Present(sync_interval, flags));
-                note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
+                let present_us = present_t0.elapsed().as_micros() as u64;
+                note_hitch_us(HITCH_PRESENT, present_us);
+                crate::frame_pacer::record_cpu_stage_us(crate::frame_pacer::CpuStage::SubmitPresent, present_us);
+                crate::dlss::step_drs(crate::frame_pacer::last_gpu_us());
                 if xefg {
                     crate::xefg::after_present();
                 }
@@ -18100,6 +18218,15 @@ impl Host {
                     present_ahead(flown, air, called.elapsed());
                 }
             }
+            let pace_snap = crate::frame_pacer::snapshot();
+            crate::vram_budget::maybe_trim_on_pressure(
+                pace_snap.shared_mb << 20,
+                pace_snap.vram_used_mb << 20,
+                pace_snap.vram_budget_mb << 20,
+            );
+            crate::frame_pacer::record_cpu_frame_us(p.last_present.elapsed().as_micros() as u64);
+            crate::frame_pacer::finish_cpu_profile_frame();
+            p.last_present = std::time::Instant::now();
             p.meter.frame(p.hwnd);
             #[cfg(feature = "diagnostics")]
             return Some(probe.is_some_and(|b| crate::capture::black(&b)));
@@ -18174,6 +18301,7 @@ impl Host {
                 !no_tearing && !oversized && asked.is_ok() && tearing.as_bool(),
                 Ordering::Relaxed,
             );
+            crate::frame_pacer::mark_swapchain_waitable(crate::frame_pacer::waitable_swapchain_enabled());
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: width,
                 Height: height,
@@ -18255,8 +18383,18 @@ impl Host {
                 "swap chain: presenting to a window"
             );
             self.log_video_memory("right after the swap chain is made");
+            let waitable = if crate::frame_pacer::is_swapchain_waitable() {
+                crate::frame_pacer::WaitableHandle::from_swapchain(&swap_chain, 1)
+            } else {
+                None
+            };
+            crate::frame_pacer::init_global_gpu_timer(
+                &self.device,
+                &self.queues[crate::queues::GRAPHICS],
+            );
             Ok(Presenter {
                 swap_chain,
+                waitable,
                 width,
                 height,
                 format,
@@ -18264,6 +18402,7 @@ impl Host {
                 ahead: Vec::new(),
                 hwnd,
                 meter: Meter::new(),
+                last_present: std::time::Instant::now(),
             })
         }
     }
@@ -18742,7 +18881,7 @@ impl Host {
         size: u64,
         uav: bool,
     ) -> Option<(ID3D12Resource, *mut u8)> {
-        if !self.card_mapped_supported() {
+        if !self.card_mapped_supported() || !crate::cardmem::local_headroom_for_rebar() {
             return None;
         }
         let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_GPU_UPLOAD, ..Default::default() };
@@ -19719,10 +19858,26 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
     if !enter || lparam & ALT == 0 || hwnd as usize != shown {
         return false;
     }
+    if MODS_ACTIVE.load(Ordering::Acquire) {
+        // Reserve Alt+Enter for mod-menu Confirm when mods are loaded; suppress
+        // only WM_SYSCHAR to avoid Windows default-menu beep while letting the
+        // WM_SYSKEYDOWN reach subclassed mod handlers cleanly.
+        return message == WM_SYSCHAR;
+    }
     if message == WM_SYSKEYDOWN && lparam & REPEAT == 0 {
         switch_borderless(HWND(hwnd));
     }
     true
+}
+
+static MODS_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_mods_active(active: bool) {
+    MODS_ACTIVE.store(active, Ordering::Release);
+}
+
+pub fn mods_active() -> bool {
+    MODS_ACTIVE.load(Ordering::Acquire)
 }
 
 /// How a window was before [`switch_borderless`] made it cover its monitor.

@@ -3492,12 +3492,15 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
         return;
     }
     let Some(ready) = ready() else { return };
+    let rt_prep_t0 = crate::frame_pacer::cpu_profile_enabled().then(std::time::Instant::now);
     C[C_CALL_BUILDS].fetch_add(1, Ordering::Relaxed);
     // Every description's scratch address (+0x28): each build's range ends where the next of
     // the call begins.
     let scratches: Vec<u64> = (0..count).map(|i| read::<u64>(descs as u64 + i * 80 + 0x28).unwrap_or(0)).collect();
     let ordered_scratches = ordered_scratch_addresses(&scratches);
     let keep_compaction = crate::vendor::policy().keep_blas_compaction;
+    let rt_throttle = persia_rt_throttle_enabled();
+    let frame = if rt_throttle { crate::frame::current() } else { 0 };
     let mut jobs = Vec::new();
     for i in 0..count {
         let d = descs as u64 + i * 80;
@@ -3525,6 +3528,11 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
             } else {
                 None
             };
+            if job.posts.is_empty()
+                && should_throttle_blas_refit(rt_throttle, job.top, standing.is_some(), frame, dest)
+            {
+                continue;
+            }
             let (need, what) = match standing {
                 Some(size) => (size, "an update"),
                 None if job.flags & PERFORM_UPDATE != 0 => (job.info.ResultDataMaxSizeInBytes, "a rebuilt structure"),
@@ -3539,6 +3547,12 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
         }
     }
     record(list, jobs, false);
+    if let Some(t0) = rt_prep_t0 {
+        crate::frame_pacer::record_cpu_stage_us(
+            crate::frame_pacer::CpuStage::RtPrep,
+            t0.elapsed().as_micros() as u64,
+        );
+    }
 }
 
 impl Job {
@@ -4430,6 +4444,19 @@ fn describe(g: u64, stand_in: u64) -> Result<Described, Refusal> {
 /// inflates their size by ~1.47x on NVIDIA, causing BLAS copies into the title's fixed
 /// pool slots to be refused and leaving holes in RT shadows (issue #66). Set
 /// `LARP_RT_FAST_TRACE=all` to opt back into BLAS promotion or `0`/`off` to disable.
+fn apply_rt_build_flags(top: bool, flags: u32, promote_fast_trace: bool, minimize_static_blas: bool) -> u32 {
+    let fast_build = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD.0 as u32;
+    let fast_trace = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE.0 as u32;
+    let minimize_memory = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_MINIMIZE_MEMORY.0 as u32;
+    if promote_fast_trace {
+        (flags & !fast_build) | fast_trace
+    } else if minimize_static_blas && !top && (flags & (ALLOW_UPDATE | PERFORM_UPDATE)) == 0 {
+        (flags & !fast_trace) | minimize_memory
+    } else {
+        flags
+    }
+}
+
 fn fast_trace_flags(top: bool, flags: u32) -> u32 {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Mode {
@@ -4448,13 +4475,8 @@ fn fast_trace_flags(top: bool, flags: u32) -> u32 {
         Mode::TlasOnly => top,
         Mode::All => top || flags & ALLOW_UPDATE == 0,
     };
-    if promote {
-        let fast_build = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD.0 as u32;
-        let fast_trace = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE.0 as u32;
-        (flags & !fast_build) | fast_trace
-    } else {
-        flags
-    }
+    let minimize_static = persia_rt_compact_enabled() && mode != Mode::All;
+    apply_rt_build_flags(top, flags, promote, minimize_static)
 }
 
 /// Adapted from iceboerg00/larp-amd 5414ec2 via VGLALALA/vodka-rdna 6b35050
@@ -9236,5 +9258,85 @@ mod cpu_overhaul_tests {
                 .ok()?;
         }
         r
+    }
+}
+
+fn parse_persia_rt_throttle(raw: Option<&str>, persia_active: bool) -> bool {
+    match raw.map(str::trim) {
+        Some("0" | "off" | "false" | "OFF" | "FALSE") => false,
+        Some("1" | "on" | "true" | "ON" | "TRUE") => true,
+        _ => persia_active,
+    }
+}
+
+fn persia_rt_throttle_enabled() -> bool {
+    static RAW: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let raw = RAW.get_or_init(|| std::env::var("LARP_PERSIA_RT_THROTTLE").ok());
+    parse_persia_rt_throttle(raw.as_deref(), crate::profile::is_persia())
+}
+
+fn parse_persia_rt_compact(raw: Option<&str>, persia_active: bool) -> bool {
+    match raw.map(str::trim) {
+        Some("0" | "off" | "false" | "OFF" | "FALSE") => false,
+        Some("1" | "on" | "true" | "ON" | "TRUE") => true,
+        _ => persia_active,
+    }
+}
+
+fn persia_rt_compact_enabled() -> bool {
+    static RAW: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let raw = RAW.get_or_init(|| std::env::var("LARP_PERSIA_RT_COMPACT").ok());
+    parse_persia_rt_compact(raw.as_deref(), crate::profile::is_persia())
+}
+
+#[inline]
+fn should_throttle_blas_refit(enabled: bool, top: bool, updating: bool, frame: u64, dest: u64) -> bool {
+    enabled && !top && updating && ((frame.wrapping_add(dest >> 8)) % 3) != 0
+}
+
+#[cfg(test)]
+mod persia_rt_throttle_tests {
+    use super::{
+        ALLOW_UPDATE, PERFORM_UPDATE, apply_rt_build_flags, parse_persia_rt_compact,
+        parse_persia_rt_throttle, should_throttle_blas_refit,
+    };
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_MINIMIZE_MEMORY,
+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE,
+    };
+
+    #[test]
+    fn static_blas_refit_staggers_across_three_frames_preserving_tlas() {
+        assert!(!parse_persia_rt_throttle(None, false));
+        assert!(parse_persia_rt_throttle(None, true));
+        assert!(parse_persia_rt_throttle(Some("1"), false));
+        assert!(!parse_persia_rt_throttle(Some("0"), true));
+
+        assert!(!should_throttle_blas_refit(true, true, true, 1, 0x1000));
+        assert!(!should_throttle_blas_refit(true, false, false, 1, 0x1000));
+        assert!(!should_throttle_blas_refit(true, false, true, 0, 0));
+        assert!(should_throttle_blas_refit(true, false, true, 1, 0));
+        assert!(should_throttle_blas_refit(true, false, true, 2, 0));
+        assert!(!should_throttle_blas_refit(true, false, true, 3, 0));
+        assert!(!should_throttle_blas_refit(false, false, true, 1, 0));
+    }
+
+    #[test]
+    fn rt_compact_minimize_memory_applies_only_to_static_blas() {
+        assert!(!parse_persia_rt_compact(None, false));
+        assert!(parse_persia_rt_compact(None, true));
+        assert!(parse_persia_rt_compact(Some("1"), false));
+        assert!(!parse_persia_rt_compact(Some("0"), true));
+
+        let min_mem = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_MINIMIZE_MEMORY.0 as u32;
+        let fast_trace = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE.0 as u32;
+
+        let static_blas = apply_rt_build_flags(false, fast_trace, false, true);
+        assert_ne!(static_blas & min_mem, 0);
+        assert_eq!(static_blas & fast_trace, 0);
+
+        assert_eq!(apply_rt_build_flags(false, ALLOW_UPDATE, false, true) & min_mem, 0);
+        assert_eq!(apply_rt_build_flags(false, PERFORM_UPDATE, false, true) & min_mem, 0);
+        assert_eq!(apply_rt_build_flags(true, 0, true, true) & min_mem, 0);
     }
 }

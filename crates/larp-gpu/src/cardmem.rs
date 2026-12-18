@@ -123,7 +123,12 @@ impl Figures {
     /// of it, at least [`MARGIN_LEAST`].
     /// (LarpCity PR #5691.)
     pub(crate) fn target(&self) -> u64 {
-        self.budget.saturating_sub((self.budget / 32).max(MARGIN_LEAST))
+        let margin = if crate::profile::is_persia() {
+            768 << 20
+        } else {
+            (self.budget / 32).max(MARGIN_LEAST)
+        };
+        self.budget.saturating_sub(margin)
     }
 
     /// Respect a lower launch budget. A zero DXGI budget gives no usable limit.
@@ -216,12 +221,43 @@ fn pressure_figures(card: Option<Figures>) -> Option<Figures> {
 }
 
 /// Sample after a large allocation without resetting this frame's placement accounting.
+const PERSIA_SHARED_PRESSURE_BYTES: u64 = 96 << 20;
+static SHARED_USED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn shared_spill_bytes() -> u64 {
+    SHARED_USED.load(Relaxed)
+}
+
+pub(crate) fn persia_pressured() -> bool {
+    if !crate::profile::is_persia() {
+        return false;
+    }
+    if shared_spill_bytes() > PERSIA_SHARED_PRESSURE_BYTES || crate::vram_budget::check_pressure_event() {
+        return true;
+    }
+    figures().is_some_and(|f| f.budget != 0 && f.used >= f.target())
+}
+
+pub(crate) fn local_headroom_for_rebar() -> bool {
+    if !crate::profile::is_persia() {
+        return true;
+    }
+    if shared_spill_bytes() > PERSIA_SHARED_PRESSURE_BYTES {
+        return false;
+    }
+    figures().is_some_and(|f| f.budget > 0 && f.used.saturating_mul(100) < f.budget.saturating_mul(78))
+}
+
 pub(crate) fn fresh_figures() -> Option<Figures> {
     let asked = ASKED.load(Relaxed);
-    crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, ..]| Figures {
-        budget: if asked == 0 { system } else { system.min(asked) },
-        system,
-        used,
+    crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, _nl_budget, non_local]| {
+        SHARED_USED.store(non_local, Relaxed);
+        crate::frame_pacer::record_vram_bytes(used, system, non_local);
+        Figures {
+            budget: if asked == 0 { system } else { system.min(asked) },
+            system,
+            used,
+        }
     })
 }
 

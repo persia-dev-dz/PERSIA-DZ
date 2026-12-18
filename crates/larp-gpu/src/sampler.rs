@@ -55,7 +55,7 @@ impl Fields {
             // Tequila 94e3ef8: leave LARP_MIP_BIAS to the shared host policy.
             MipLODBias: self.bias,
             MaxAnisotropy: if aniso {
-                self.anisotropy.clamp(1, 16)
+                clamp_anisotropy(self.anisotropy)
             } else {
                 1
             },
@@ -116,9 +116,37 @@ pub(crate) fn console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
     .host()
 }
 
+pub(crate) fn parse_max_aniso(raw: Option<&str>, persia_active: bool) -> u32 {
+    if let Some(v) = raw.and_then(|s| s.trim().parse::<u32>().ok()) {
+        return v.clamp(1, 16);
+    }
+    if persia_active { 8 } else { 16 }
+}
+
+pub(crate) fn max_anisotropy() -> u32 {
+    static MAX: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *MAX.get_or_init(|| {
+        let raw = std::env::var("LARP_PERSIA_MAX_ANISO").ok();
+        parse_max_aniso(raw.as_deref(), crate::profile::is_persia())
+    })
+}
+
+pub(crate) fn clamp_anisotropy(asked: u32) -> u32 {
+    asked.clamp(1, max_anisotropy())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn persia_max_aniso_defaults_to_8_and_respects_override() {
+        assert_eq!(parse_max_aniso(None, false), 16);
+        assert_eq!(parse_max_aniso(None, true), 8);
+        assert_eq!(parse_max_aniso(Some("16"), true), 16);
+        assert_eq!(parse_max_aniso(Some("4"), false), 4);
+        assert_eq!(parse_max_aniso(Some("99"), true), 16);
+    }
 
     #[test]
     fn combine_bias_words_before_host_policy() {

@@ -56,6 +56,7 @@ pub mod tableslots;
 pub mod bvh;
 pub mod dlss;
 pub mod dlssfg;
+pub mod drs;
 pub mod framewarp;
 pub mod rr;
 pub(crate) mod mip_bias;
@@ -84,9 +85,11 @@ mod drivercache;
 pub mod dxgi;
 pub mod fence;
 pub mod frame;
+pub mod frame_pacer;
 pub mod hdr;
 mod finals;
 pub mod cardzones;
+pub mod vram_budget;
 mod fillclose;
 mod formatviews;
 mod halves;
@@ -99,6 +102,7 @@ pub mod object;
 pub mod overlay;
 mod perf_flags;
 pub mod pipeline;
+pub mod profile;
 mod primitive;
 pub mod query;
 pub mod queue;
@@ -149,9 +153,9 @@ mod writers;
 
 pub use draw::world_drawn_for;
 pub use host::{
-    alt_enter, ask_display_mode, closes_game_window, display_mode_status, mesh_shader_support, on_background_thread,
-    on_every_report, on_failure, on_frame_thread, on_report, on_window_gone, on_window_input,
-    require_gameplay_device, set_frame_threads, window_input,
+    alt_enter, ask_display_mode, closes_game_window, display_mode_status, mesh_shader_support, mods_active,
+    on_background_thread, on_every_report, on_failure, on_frame_thread, on_report, on_window_gone, on_window_input,
+    require_gameplay_device, set_frame_threads, set_mods_active, window_input,
 };
 pub use hostmem::title_wc_heap;
 pub use titleviews::title_memory_view;

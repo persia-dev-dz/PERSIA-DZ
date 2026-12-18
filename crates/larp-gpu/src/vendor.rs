@@ -9,6 +9,19 @@ pub(crate) const AMD: u32 = 0x1002;
 pub(crate) const NVIDIA: u32 = 0x10de;
 const INTEL: u32 = 0x8086;
 
+#[cfg(test)]
+pub(crate) const fn nvidia_vendor_id() -> u32 {
+    NVIDIA
+}
+
+pub(crate) const fn is_nvidia_id(id: u32) -> bool {
+    id == NVIDIA
+}
+
+pub(crate) const fn is_amd_id(id: u32) -> bool {
+    id == AMD
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Vendor {
     Nvidia,

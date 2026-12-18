@@ -233,3 +233,51 @@ fn wait_for(fence: &ID3D12Fence, value: u64) {
 pub(crate) fn async_counts() -> [u64; 4] {
     ASYNC_COUNTS.each_ref().map(|c| c.load(Ordering::Relaxed))
 }
+
+pub(crate) fn parse_persia_residency(raw: Option<&str>, low_vram_or_persia: bool) -> bool {
+    match raw.map(str::trim) {
+        Some("0" | "off" | "false" | "OFF" | "FALSE") => false,
+        Some("1" | "on" | "true" | "ON" | "TRUE") => true,
+        _ => low_vram_or_persia,
+    }
+}
+
+pub(crate) fn persia_residency_enabled() -> bool {
+    static RAW: OnceLock<Option<String>> = OnceLock::new();
+    let raw = RAW.get_or_init(|| std::env::var("LARP_PERSIA_RESIDENCY").ok());
+    parse_persia_residency(raw.as_deref(), crate::profile::is_persia())
+}
+
+/// Sets `D3D12_RESIDENCY_PRIORITY` strictly on an `ID3D12Heap` (never on placed resources).
+pub(crate) fn set_heap_priority(
+    device: &ID3D12Device,
+    heap: &ID3D12Heap,
+    priority: D3D12_RESIDENCY_PRIORITY,
+) {
+    if !persia_residency_enabled() {
+        return;
+    }
+    if let Ok(dev1) = device.cast::<ID3D12Device1>()
+        && let Ok(pageable) = heap.cast::<ID3D12Pageable>()
+    {
+        let objects = [Some(pageable)];
+        let priorities = [priority];
+        // SAFETY: `heap` is a live `ID3D12Heap` (committed heap, never a placed resource).
+        let _ = unsafe { dev1.SetResidencyPriority(1, objects.as_ptr(), priorities.as_ptr()) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_persia_residency;
+
+    #[test]
+    fn persia_residency_flag_parsing_is_pure_and_thread_safe() {
+        assert!(!parse_persia_residency(None, false));
+        assert!(parse_persia_residency(None, true));
+        assert!(!parse_persia_residency(Some("0"), true));
+        assert!(!parse_persia_residency(Some(" off "), true));
+        assert!(parse_persia_residency(Some("1"), false));
+        assert!(parse_persia_residency(Some(" true "), false));
+    }
+}

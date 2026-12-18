@@ -609,6 +609,18 @@ mod sampler {
         span(COLUMNS.saturating_sub(text.chars().count() as u16), text, tone)
     }
 
+    fn format_pacer_value(pace_snap: &crate::frame_pacer::FrameTelemetrySnapshot) -> String {
+        let cap = if pace_snap.target_fps == 0 {
+            "off".to_owned()
+        } else {
+            format!("{}fps", pace_snap.target_fps)
+        };
+        format!(
+            "{cap} C:{:.1} G:{:.1}ms",
+            pace_snap.cpu_ms, pace_snap.gpu_ms
+        )
+    }
+
     /// A row of a label at the left and its value at the right.
     fn line(label: &str, value: impl Into<String>, tone: Tone) -> Row {
         Row {
@@ -803,6 +815,7 @@ mod sampler {
             // slowest thousandth of them, each as the mean of those
             // frames' times (at least one frame), and the longest.
             if let Some([one, tenth, longest]) = super::frame_lows(self.minute.iter().copied()) {
+                crate::frame_pacer::record_fps_1pct_low(f64::from(1000.0 / one.max(0.001)));
                 rows.push(line("1% low", rate_and_time(one), Tone::Value));
                 rows.push(line("0.1% low", rate_and_time(tenth), Tone::Value));
                 rows.push(line("longest", rate_and_time(longest), Tone::Dim));
@@ -856,12 +869,27 @@ mod sampler {
             // Host pipelines made and loaded so far; and, while any is being
             // made, those being made now and those queued behind them (the
             // queue's count holds both).
+            let pace_snap = crate::frame_pacer::snapshot();
+            rows.push(line("pacer", format_pacer_value(&pace_snap), Tone::Value));
+            crate::frame_pacer::maybe_write_benchmark_json();
             let [made, loaded, making, waiting] = crate::pipeline::host_counts();
             rows.push(line("pipelines", format!("{}", made + loaded), Tone::Value));
             if waiting > 0 {
                 rows.push(pipeline_progress(making, waiting));
             }
-            Panel { columns: COLUMNS, rows }
+            {
+                let mut rows = rows;
+                if crate::profile::is_persia() {
+                    rows.insert(
+                        0,
+                        Row {
+                            band: Band::Plain,
+                            spans: vec![span(0, "PERSIA (Low-End Fork)", Tone::Dim)],
+                        },
+                    );
+                }
+                Panel { columns: COLUMNS, rows }
+            }
         }
     }
 

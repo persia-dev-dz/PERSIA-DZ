@@ -4366,4 +4366,55 @@ mod watch_tests {
         }
         journal_clear_range(first, last);
     }
+
+    #[test]
+    fn coalesce_dirty_ranges_merges_within_4kib_gap() {
+        let mut ranges = vec![(0x1000, 0x2000), (0x2800, 0x4000), (0x10_000, 0x11_000)];
+        super::coalesce_dirty_ranges(&mut ranges, 4096);
+        assert_eq!(ranges, vec![(0x1000, 0x4000), (0x10_000, 0x11_000)]);
+    }
+
+    #[test]
+    fn hot_watch_opt_defaults_on_for_persia_and_respects_override() {
+        assert!(!super::parse_hot_watch_opt(None, false));
+        assert!(super::parse_hot_watch_opt(None, true));
+        assert!(!super::parse_hot_watch_opt(Some("0"), true));
+        assert!(super::parse_hot_watch_opt(Some("1"), false));
+    }
+}
+
+pub(crate) fn parse_hot_watch_opt(raw: Option<&str>, persia_active: bool) -> bool {
+    match raw.map(str::trim) {
+        Some("0" | "off" | "false" | "OFF" | "FALSE") => false,
+        Some("1" | "on" | "true" | "ON" | "TRUE") => true,
+        _ => persia_active,
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn hot_watch_opt_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let raw = std::env::var("LARP_PERSIA_HOT_WATCH_OPT").ok();
+        parse_hot_watch_opt(raw.as_deref(), crate::profile::is_persia())
+    })
+}
+
+#[allow(dead_code)]
+pub(crate) fn coalesce_dirty_ranges(ranges: &mut Vec<(u64, u64)>, max_gap: u64) {
+    if ranges.len() <= 1 {
+        return;
+    }
+    ranges.sort_unstable();
+    let mut write = 0usize;
+    for read in 1..ranges.len() {
+        let (s, e) = ranges[read];
+        if s <= ranges[write].1.saturating_add(max_gap) {
+            ranges[write].1 = ranges[write].1.max(e);
+        } else {
+            write += 1;
+            ranges[write] = (s, e);
+        }
+    }
+    ranges.truncate(write + 1);
 }

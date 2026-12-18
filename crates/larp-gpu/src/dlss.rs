@@ -194,8 +194,22 @@ fn request_for(console: Console, upscaler: u32, requested: u32, output: Option<(
         return 0;
     }
     let scale = if requested == DEFAULT { default_scale(console) } else { f32::from_bits(requested) };
-    let scale = resolved_scale(scale, console, upscaler, output);
+    let mut scale = resolved_scale(scale, console, upscaler, output);
+    if crate::drs::enabled() {
+        scale = crate::drs::clamped_scale(scale);
+    }
     u64::from(scale.to_bits()) | u64::from(upscaler) << UPSCALER_SHIFT
+}
+
+/// Steps closed-loop dynamic resolution scaling driven by real completed GPU frame time (`G:` us).
+pub(crate) fn step_drs(gpu_us: u64) {
+    let requested = ASKED_SCALE.load(Relaxed);
+    let base = if requested == DEFAULT {
+        default_scale(crate::console::current())
+    } else {
+        f32::from_bits(requested)
+    };
+    crate::drs::step(gpu_us, base);
 }
 
 fn asked_for() -> u64 {

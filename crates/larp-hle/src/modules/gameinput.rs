@@ -382,14 +382,20 @@ fn with_keys(pad: PadState, keys: &PadState) -> PadState {
 
 /// The performance panel's key, F9 (`larp_gpu::overlay::perf`): each
 /// press shows or hides the panel. The title is not given the key.
-fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
+fn perf_key(keys: Vec<KeyState>) -> Vec<KeyState> {
+    perf_key_with_alt(keys, crate::mod_hotkeys::host_alt_down())
+}
+
+fn perf_key_with_alt(mut keys: Vec<KeyState>, alt_down: bool) -> Vec<KeyState> {
     const F9: u8 = 0x78;
     static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let held = keys.iter().any(|k| k.virtual_key == F9);
+    let held = !alt_down && keys.iter().any(|k| k.virtual_key == F9);
     if HELD.swap(held, Ordering::Relaxed) != held && held {
         larp_gpu::overlay::perf::toggle();
     }
-    keys.retain(|k| k.virtual_key != F9);
+    if !alt_down {
+        keys.retain(|k| k.virtual_key != F9);
+    }
     keys
 }
 
@@ -532,6 +538,10 @@ fn menu_chord(pads: &[Option<PadState>; PADS], hid: Option<PadState>) -> bool {
 
 /// Menu inputs held on the host's pads (joined) and keyboard.
 fn menu_held(pad: &PadState, keys: &[KeyState], back: u32, chord: bool) -> u32 {
+    menu_held_with_alt(pad, keys, back, chord, crate::mod_hotkeys::host_alt_down())
+}
+
+fn menu_held_with_alt(pad: &PadState, keys: &[KeyState], back: u32, chord: bool, alt_down: bool) -> u32 {
     use crate::settings as menu;
     // Virtual keys: F10, F7, the arrows, Enter, Escape, Tab, Page Up, Page Down.
     const KEYS: [(u8, u32); 11] = [
@@ -558,7 +568,10 @@ fn menu_held(pad: &PadState, keys: &[KeyState], back: u32, chord: bool) -> u32 {
     ];
     let mut held = KEYS
         .iter()
-        .filter(|(vk, _)| keys.iter().any(|k| k.virtual_key == *vk))
+        .filter(|(vk, _)| {
+            crate::mod_hotkeys::decide_port_hotkey_allowed(*vk, alt_down)
+                && keys.iter().any(|k| k.virtual_key == *vk)
+        })
         .fold(0, |all, (_, action)| all | action);
     held |= BUTTONS.iter().filter(|(bit, _)| pad.buttons & bit != 0).fold(0, |all, (_, action)| all | action);
     // The left stick as a d-pad.
@@ -1886,6 +1899,14 @@ impl Hub {
             }
         }
         stats::host_pads(&pads, now());
+        crate::mod_hotkeys::refresh_if_needed();
+        // Strip mod-owned Alt+<key> chords from GameInput keyboard polls so they do
+        // not trigger port hotkeys or game actions alongside Kerosene/ASI menus.
+        let alt_down = crate::mod_hotkeys::host_alt_down();
+        let mut keys = keys;
+        if alt_down {
+            keys.retain(|k| crate::mod_hotkeys::decide_port_hotkey_allowed(k.virtual_key, true));
+        }
         #[cfg(feature = "diagnostics")]
         let keys = record_keys(keys);
         let host_pad = joined_input(mode, &pads, hid_ps_pad);
@@ -2833,10 +2854,19 @@ mod host {
             return Vec::new();
         }
         // Left/right modifier keys only, as devices report them; no mouse buttons (below 0x08).
+        // Read F5..=F10 directly from real USER32.dll so mod IAT hooks on the executable
+        // (e.g. Kerosene patching keyboard imports) cannot swallow port hotkeys when Alt is up.
+        let menu_open = super::mnk::menu_open();
         let held = (0x08..=0xFE_u8)
             .filter(|vk| !(0x10..=0x12).contains(vk))
-            // SAFETY: plain queries.
-            .filter(|&vk| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0);
+            .filter(|&vk| {
+                if menu_open || matches!(vk, 0x74..=0x79) {
+                    crate::mod_hotkeys::raw_get_async_key_state(i32::from(vk)) < 0
+                } else {
+                    // SAFETY: plain queries.
+                    (unsafe { GetAsyncKeyState(i32::from(vk)) }) < 0
+                }
+            });
         key_states(held)
     }
 
@@ -2853,6 +2883,14 @@ mod host {
                 [b'A', b'B', b'Z']
             );
             assert!(keys.iter().all(|key| key.code_point == 0 && !key.dead_key));
+        }
+
+        #[test]
+        fn alt_held_suppresses_port_menu_keys() {
+            let f10_and_arrows = [0x79, 0x76, 0x26, 0x0D]
+                .map(|vk| KeyState { virtual_key: vk, ..Default::default() });
+            assert_eq!(menu_held_with_alt(&PadState::default(), &f10_and_arrows, 0, false, true), 0);
+            assert_ne!(menu_held_with_alt(&PadState::default(), &f10_and_arrows, 0, false, false), 0);
         }
     }
 

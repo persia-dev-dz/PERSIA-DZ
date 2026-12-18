@@ -30,18 +30,56 @@ const SIXTIETH: Duration = Duration::from_micros(16_667);
 /// Windows `sleep()` timer overshoot (~0.5–1.5 ms) for smooth 30/40/60 FPS cap
 /// frame pacing.
 const SPIN_MARGIN: Duration = Duration::from_micros(1500);
+const HIGH_RES_SPIN_MARGIN: Duration = Duration::from_micros(250);
 
 /// Splits a wait duration into `(coarse_sleep, spin_tail)`: sleeps up to
 /// [`SPIN_MARGIN`] before the deadline and spins the remaining tail.
 fn sleep_spin_split(wait: Duration) -> (Duration, Duration) {
+    sleep_spin_split_with_margin(wait, SPIN_MARGIN)
+}
+
+fn sleep_spin_split_with_margin(wait: Duration, margin: Duration) -> (Duration, Duration) {
     if wait.is_zero() {
         return (Duration::ZERO, Duration::ZERO);
     }
-    if wait > SPIN_MARGIN {
-        (wait - SPIN_MARGIN, SPIN_MARGIN)
+    if wait > margin {
+        (wait - margin, margin)
     } else {
         (Duration::ZERO, wait)
     }
+}
+
+fn wait_high_res_timer(coarse: Duration) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{
+        CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, SetWaitableTimer,
+        TIMER_ALL_ACCESS, WaitForSingleObject,
+    };
+    let ticks_100ns = -((coarse.as_nanos() / 100).max(1) as i64);
+    // SAFETY: valid local waitable timer handle closed before return.
+    unsafe {
+        let Ok(timer) = CreateWaitableTimerExW(
+            None,
+            None,
+            CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+            TIMER_ALL_ACCESS.0,
+        ) else {
+            return false;
+        };
+        let due_time = ticks_100ns;
+        let ok = SetWaitableTimer(timer, &due_time, 0, None, None, false).is_ok()
+            && WaitForSingleObject(timer, coarse.as_millis().saturating_add(20) as u32) == WAIT_OBJECT_0;
+        let _ = CloseHandle(timer);
+        ok
+    }
+}
+
+fn sleep_for_frame(coarse: Duration) {
+    if wait_high_res_timer(coarse) {
+        return;
+    }
+    let _period = crate::frame_pacer::TimerPeriodGuard::enter(1);
+    std::thread::sleep(coarse);
 }
 
 /// Measure actual blocking against the original target, including coarse overshoot.
@@ -89,29 +127,31 @@ static FRAME: AtomicU64 = AtomicU64::new(0);
 
 /// Remember the effective setting at boot without starting the title's clock.
 pub fn configure_fps(fps: Option<u32>) {
+    crate::frame_pacer::set_configured_fps(fps);
     clock().configured_fps = fps;
 }
 
 /// Apply a live F10 cap immediately, including the title's commit window.
 pub fn apply_live_fps(fps: Option<u32>) {
+    crate::frame_pacer::set_configured_fps(fps);
     clock().apply(fps, None, current());
 }
 
 /// Returning to the title's own value still needs the brief commit
 /// protection, but must not leave a configured cap behind.
 pub fn restore_title_fps(fps: Option<u32>) {
+    crate::frame_pacer::set_configured_fps(fps);
     clock().apply(None, fps, current());
 }
 
 impl FrameClock {
     fn apply(&mut self, configured: Option<u32>, title: Option<u32>, frame: u64) {
         self.configured_fps = configured;
-        let Some(fps) = configured.or(title).filter(|&f| f > 0) else {
+        let Some(interval) = crate::frame_pacer::target_frame_time(configured.or(title)) else {
             self.live = None;
             return;
         };
-        let us = (1_000_000u64 + u64::from(fps) / 2) / u64::from(fps);
-        let interval = Duration::from_micros(us);
+        let fps = configured.or(title).unwrap_or(0);
         // The title reads the previous value just before committing the
         // changed settings block. Absorb stale requests for four frames (#219).
         self.live = Some((interval, frame.saturating_add(4)));
@@ -266,7 +306,17 @@ pub(crate) extern "system" fn wait(
     let (blocked, _late) = if planned.is_zero() {
         (Duration::ZERO, Duration::ZERO)
     } else if let Some(deadline) = start.checked_add(target) {
-        wait_until(deadline, Instant::now, std::thread::sleep)
+        let total = deadline.saturating_duration_since(Instant::now());
+        if total > HIGH_RES_SPIN_MARGIN {
+            let (hi_coarse, _) = sleep_spin_split_with_margin(total, HIGH_RES_SPIN_MARGIN);
+            if wait_high_res_timer(hi_coarse) {
+                wait_until(deadline, Instant::now, |_| {})
+            } else {
+                wait_until(deadline, Instant::now, sleep_for_frame)
+            }
+        } else {
+            wait_until(deadline, Instant::now, sleep_for_frame)
+        }
     } else {
         hr = TIMEOUT;
         (Duration::ZERO, Duration::ZERO)

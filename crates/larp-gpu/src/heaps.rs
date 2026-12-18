@@ -627,6 +627,15 @@ fn grow(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     crate::made::at("heap of placed buffers", size);
     crate::hostmem::heap_of_pieces(kind.place(), size);
     crate::host::name(&heap, || heap_name(kind, size));
+    let priority = match kind {
+        Kind::Card | Kind::CardTilesFixed | Kind::CardGeometryTiles => {
+            windows::Win32::Graphics::Direct3D12::D3D12_RESIDENCY_PRIORITY_HIGH
+        }
+        Kind::Upload | Kind::ReadBack | Kind::Shared => {
+            windows::Win32::Graphics::Direct3D12::D3D12_RESIDENCY_PRIORITY_LOW
+        }
+    };
+    crate::residency::set_heap_priority(device, &heap, priority);
     let mut free = BTreeMap::new();
     if free_bytes > 0 {
         free.insert(len, free_bytes);
@@ -746,6 +755,22 @@ pub(crate) fn trim_idle_card_spare() {
     // even if the next memory sample would allow deferral again.
     for (kind, spare) in released {
         release(kind, spare);
+    }
+    if crate::profile::is_persia() && crate::cardmem::persia_pressured() {
+        let mut extra = Vec::new();
+        for host_kind in [Kind::Upload, Kind::ReadBack, Kind::Shared] {
+            let mut pool = pool(host_kind);
+            for slot in &mut pool.heaps {
+                if slot.as_ref().is_some_and(|h| h.empty() && h.empty_since.is_some_and(|s| now.saturating_sub(s) >= 400))
+                    && let Some(h) = slot.take()
+                {
+                    extra.push((host_kind, h));
+                }
+            }
+        }
+        for (kind, spare) in extra {
+            release(kind, Some(spare));
+        }
     }
 }
 

@@ -175,6 +175,19 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_XESS_FG",
     // Frame pacing and memory reporting do not change pipeline descriptions.
     "LARP_FRAME_RATE",
+    "LARP_WAITABLE_SWAPCHAIN",
+    "LARP_BENCHMARK_JSON",
+    "LARP_CPU_PROFILE",
+    "LARP_HARDWARE_PROFILE",
+    "LARP_PERSIA_RESIDENCY",
+    "LARP_PERSIA_VRS",
+    "LARP_PERSIA_TEARING",
+    "LARP_PERSIA_DRS",
+    "LARP_PERSIA_DISCARD_RT",
+    "LARP_PERSIA_RT_THROTTLE",
+    "LARP_PERSIA_RT_COMPACT",
+    "LARP_PERSIA_HOT_WATCH_OPT",
+    "LARP_PERSIA_MAX_ANISO",
     "LARP_MEM_LOG",
     "LARP_INSTANCE_LIST_GUARD",
     "LARP_NR_DIRECT_LEGACY",
@@ -1033,6 +1046,10 @@ mod tests {
             "LARP_P11_SPLIT", "LARP_RT_PHASE_BOOST",
             "LARP_SEND_AS_PREPARED", "LARP_SEND_AS_PREPARED_PARTS", "LARP_SEND_AS_PREPARED_MIN_WEIGHT",
             "LARP_SEND_AS_PREPARED_MAX_INFLIGHT",
+            "LARP_HARDWARE_PROFILE", "LARP_PERSIA_RESIDENCY", "LARP_PERSIA_VRS", "LARP_PERSIA_TEARING",
+            "LARP_PERSIA_DRS", "LARP_PERSIA_DISCARD_RT", "LARP_PERSIA_RT_THROTTLE", "LARP_PERSIA_RT_COMPACT",
+            "LARP_PERSIA_HOT_WATCH_OPT", "LARP_PERSIA_MAX_ANISO", "LARP_CPU_PROFILE", "LARP_BENCHMARK_JSON",
+            "LARP_WAITABLE_SWAPCHAIN",
         ] {
             let entries = with(key).unwrap_or_else(|| panic!("{key} invalidated the manifest"));
             assert_eq!(entries.get(&name(1)), Some(&name(2)));

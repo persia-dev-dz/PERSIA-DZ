@@ -48,6 +48,7 @@ fn load_library(path: &Path) -> Result<(), u32> {
         // SAFETY: plain query of this thread's last error.
         Err(unsafe { GetLastError() })
     } else {
+        larp_hle::mod_hotkeys::install_for_module(handle, path);
         Ok(())
     }
 }
@@ -206,6 +207,7 @@ pub fn load_mods() {
         tracing::info!("mods: off (LARP_NO_MODS=1)");
         return;
     }
+    larp_hle::mod_hotkeys::install_dll_monitor();
     let folders: Vec<Vec<PathBuf>> = mod_dirs()
         .iter()
         .filter_map(|dir| std::fs::read_dir(dir).ok())
@@ -235,6 +237,8 @@ pub fn load_mods() {
             eprintln!("Mod {name}: left to {host_file}, which loads the .asi files beside it.");
         }
     });
+    // Catch any `.asi` loaded synchronously inside a plugin host's DllMain (e.g. ViceHook -> Kerosene.asi).
+    larp_hle::mod_hotkeys::install_all_loaded_mods();
 }
 
 #[cfg(test)]

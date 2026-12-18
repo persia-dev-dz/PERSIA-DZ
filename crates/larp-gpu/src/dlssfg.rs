@@ -1436,13 +1436,14 @@ impl Presenting {
     /// signals our fence behind it. False if there was no list or it did
     /// not run.
     fn run(&mut self, host: &Host, record: impl FnOnce(&ID3D12GraphicsCommandList)) -> bool {
-        self.run_if(host, record, |_| true)
+        self.run_if(host, record, false, |_| true)
     }
 
     fn run_if(
         &mut self,
         host: &Host,
         record: impl FnOnce(&ID3D12GraphicsCommandList),
+        end_gpu_timer: bool,
         submit: impl FnOnce(&Cadence) -> bool,
     ) -> bool {
         let finished = self.reap();
@@ -1472,12 +1473,16 @@ impl Presenting {
             }
         };
         let own = &mut self.lists[index];
+        let mut gpu_timer_slot = None;
         // SAFETY: the list's last run has finished and `record` records into an open list.
         let recorded = unsafe {
             (|| -> windows::core::Result<()> {
                 own.allocator.Reset()?;
                 own.list.Reset(&own.allocator, None)?;
                 record(&own.list);
+                if end_gpu_timer {
+                    gpu_timer_slot = crate::frame_pacer::record_graphics_frame_end(&own.list);
+                }
                 own.list.Close()
             })()
         };
@@ -1497,6 +1502,7 @@ impl Presenting {
         if let Err(error) = host.run_own(&own.list, &self.fence, next) {
             crate::host::fail(format_args!("frame generation: a submitted list could not be tracked ({error})"));
         }
+        crate::frame_pacer::finish_graphics_frame_submit(gpu_timer_slot, &self.fence, next);
         self.sent = next;
         own.sent = self.sent;
         true
@@ -1526,6 +1532,10 @@ impl Presenting {
         let whole = [pictures.made_for.0, pictures.made_for.1] == size;
         // The layer's panel over the picture, if one shows: its buffer.
         let mut panel = None;
+        let end_gpu_timer = crate::frame_pacer::should_end_dlssfg_side_timer(
+            matches!(shown, Shown::Kept),
+            false,
+        );
         let ran = self.run_if(host, |list| {
             let mut state = D3D12_RESOURCE_STATE_PRESENT;
             let to = |state: &mut D3D12_RESOURCE_STATES, next: D3D12_RESOURCE_STATES| {
@@ -1558,7 +1568,7 @@ impl Presenting {
                 }
                 to(&mut state, D3D12_RESOURCE_STATE_PRESENT);
             }
-        }, |cadence| shown == Shown::Kept || cadence.permit(Instant::now(), false));
+        }, end_gpu_timer, |cadence| shown == Shown::Kept || cadence.permit(Instant::now(), false));
         if let Some(panel) = panel {
             // Until that list has run (or at once, if it did not).
             self.retire(Box::new(panel));
