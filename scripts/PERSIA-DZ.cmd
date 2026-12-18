@@ -593,14 +593,15 @@ if not exist "!SCARLETT_EXE!" (
     call :CONFIG_GTA
 )
 echo   %CYN%Pre-warming full shader and D3D12 pipeline cache (zero live stutter)...%RST%
-echo   %GRY%Target: !SCARLETT_EXE!%RST%
+echo   %GRY%Target: !GTA_DIR!%RST%
 echo.
 setlocal DisableDelayedExpansion
 set "LARP_GAME_DIR=%GTA_DIR%"
 set "LARP_HARDWARE_PROFILE=%HW_PROFILE%"
 set "LARP_ASYNC_COMPUTE=%ASYNC_COMPUTE%"
+set "LARP_WORKER_STACK_MB=16"
 pushd "%APP_DIR%"
-"%APP_DIR%persia.exe" prepare-shaders "%SCARLETT_EXE%" --pipelines
+"%APP_DIR%persia.exe" prepare-shaders "%GTA_DIR%" --pipelines
 set "PW_ERR=%ERRORLEVEL%"
 popd
 endlocal & set "PW_ERR=%PW_ERR%"
@@ -710,6 +711,7 @@ set "LARP_PERSIA_INLINE_SMALL_ASYNC="
 set "LARP_PERSIA_MAX_ANISO="
 set "LARP_CPU_PROFILE="
 set "LARP_BENCHMARK_JSON="
+set "LARP_WORKER_STACK_MB=16"
 
 if /i "%MOD_MENU%"=="OFF" set "LARP_NO_MODS=1"
 if /i not "%FPS_CAP%"=="ini" set "LARP_FRAME_RATE=%FPS_CAP%"
