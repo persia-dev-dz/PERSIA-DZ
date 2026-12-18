@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
 chcp 65001 >nul 2>&1
-title PERSIA DZ v1.5 - MADE BY VENOM
+title PERSIA DZ v1.6 - MADE BY VENOM
 mode con: cols=86 lines=38
 
 :: === ENABLE ANSI COLORS ===
@@ -71,7 +71,7 @@ call :PROBE_STATUS
 call :BANNER "%CYN%" "%GLD%"
 echo   %GRY%+------------------------------------------------------------------------------+%RST%
 echo   %GRY%^|%RST%  %WHT%GPU:%RST% %CYN%!GPU_VENDOR!%RST%  %GRY%^|%RST%  %WHT%FG:%RST% %GRN%!FG_MODE!%RST%  %GRY%^|%RST%  %WHT%UNLOCKER:%RST% %GLD%!MFG_UNLOCKER!%RST%  %GRY%^|%RST%  %WHT%PROFILE:%RST% %CYN%!HW_PROFILE!%RST%
-echo   %GRY%^|%RST%  %WHT%RES:%RST% %MAG%!RES_W!x!RES_H! (!RES_NAME!)%RST%  %GRY%^|%RST%  %WHT%PROFILE:%RST% %CYN%!HW_PROFILE!%RST%  %GRY%^|%RST%  %WHT%VRS:%RST% %WHT%!VRS_LABEL!%RST%
+echo   %GRY%^|%RST%  %WHT%RES:%RST% %MAG%!RES_W!x!RES_H! (!RES_NAME!)%RST%  %GRY%^|%RST%  %WHT%DLSS5:%RST% %GLD%!DLSS5_RTX50_STAT!/!DLSS5_OPENNR_STAT!%RST%  %GRY%^|%RST%  %WHT%VRS:%RST% %WHT%!VRS_LABEL!%RST%
 echo   %GRY%^|%RST%  %WHT%DLL:%RST% SDL3 !SDL3_STAT! ^| DLSS !DLSS_STAT! ^| SL !SL_STAT! ^| MFG !MFG_STAT! ^| FSR !FSR_STAT! ^| XeSS !XESS_STAT!
 echo   %GRY%^|%RST%  %WHT%MOD:%RST% Kerosene Alt+F7 / Ghost Alt+F9 !MOD_MENU! !MOD_STAT!  %GRY%^|%RST%  %WHT%PORT:%RST% F7/F9/F10  %GRY%^|%RST%  %WHT%INT8:%RST% %CYN%!DLSS_INT8!%RST%
 echo   %GRY%^|%RST%  %WHT%GTA:%RST% %WHT%!GTA_DIR!%RST%
@@ -467,11 +467,12 @@ echo     %GRN%[ 6 ]%RST% DLSS INT8 Accelerator  %GRY%(RTX 20/30 speedup -> dlss-
 echo     %RED%[ 7 ]%RST% AMD Pack               %GRY%(Core + FidelityFX 2.4.0)%RST%
 echo     %BLU%[ 8 ]%RST% Intel Pack             %GRY%(Core + XeSS 3.0.2)%RST%
 echo     %GLD%[ 9 ]%RST% MFG-Unlocker 1.7.3 Only
+echo     %GRN%[ D ]%RST% NVIDIA Complete + DLSS 5 %GRY%(Essential + openNR 20/30/40 ~745 MB)%RST%
 echo     %MAG%[ A ]%RST% Download ALL Standard  %GRY%(Core + NVIDIA Essential + AMD + Intel)%RST%
 echo     %CYN%[ B ]%RST% Open MFG_STREAMLINE_SETUP.md    %GRY%^|%RST%    %GRY%[ 0 ] BACK%RST%
 echo.
 set "HP="
-set /p "HP=  %GRN%RUNTIME >%RST% Choose [0-9 / A / B]: "
+set /p "HP=  %GRN%RUNTIME >%RST% Choose [0-9 / A / B / D]: "
 if "!HP!"=="0" exit /b 0
 if "!HP!"=="1" (call :DOWNLOAD_PACK CORE_PACK & goto RUNTIMES_MENU)
 if "!HP!"=="2" (call :DOWNLOAD_PACK NVIDIA_PACK & goto RUNTIMES_MENU)
@@ -482,6 +483,7 @@ if "!HP!"=="6" (call :DOWNLOAD_PACK NVIDIA_DLSS_INT8 & goto RUNTIMES_MENU)
 if "!HP!"=="7" (call :DOWNLOAD_PACK AMD_PACK & goto RUNTIMES_MENU)
 if "!HP!"=="8" (call :DOWNLOAD_PACK INTEL_PACK & goto RUNTIMES_MENU)
 if "!HP!"=="9" (call :DOWNLOAD_PACK MFG_ONLY & goto RUNTIMES_MENU)
+if /i "!HP!"=="D" (call :DOWNLOAD_PACK NVIDIA_COMPLETE_OPENNR & goto RUNTIMES_MENU)
 if /i "!HP!"=="A" (call :DOWNLOAD_PACK ALL_PACK & goto RUNTIMES_MENU)
 if /i "!HP!"=="B" (if exist "%APP_DIR%MFG_STREAMLINE_SETUP.md" start "" notepad "%APP_DIR%MFG_STREAMLINE_SETUP.md")
 goto RUNTIMES_MENU
@@ -839,7 +841,7 @@ function Read-IniLines([string]$path) {
     if (Test-Path -LiteralPath $path) {
         foreach ($line in [IO.File]::ReadAllLines($path, [Text.UTF8Encoding]::new($false))) { $list.Add($line) }
     } else {
-        foreach ($line in @('; PERSIA DZ v1.5 settings.ini', '', '[picture]', '', '[untested]', '')) { $list.Add($line) }
+        foreach ($line in @('; PERSIA DZ v1.6 settings.ini', '', '[picture]', '', '[untested]', '')) { $list.Add($line) }
     }
     return ,$list
 }
@@ -955,8 +957,9 @@ if ($action -eq 'DOWNLOAD') {
         try { return [BitConverter]::ToString($sha.ComputeHash($s)).Replace('-', '') } finally { $s.Dispose(); $sha.Dispose() }
     }
     function Fetch-Url([string]$url, [string]$dest) {
+        Write-Host "  Fetching $url..."
         if ($curl) {
-            & $curl.Source --location --fail --silent --show-error --retry 2 --proto '=https' --proto-redir '=https' --output $dest $url
+            & $curl.Source --location --fail --progress-bar --show-error --retry 3 --proto '=https' --proto-redir '=https' --output $dest $url
             if ($LASTEXITCODE -ne 0) { throw "Download failed: $url" }
         } else {
             Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing
@@ -1076,8 +1079,9 @@ if ($action -eq 'DOWNLOAD') {
         'NVIDIA_PACK'         { @('D3D12','DLSS','DLSSLATEWARP','Streamline','MFG','SDL3') }
         'NVIDIA_RR'           { @('DLSSRR') }
         'NVIDIA_DLSS5_RTX50'  { @('DLSS5_RTX50') }
-        'NVIDIA_DLSS5_OPENNR' { @('DLSS5_OPENNR') }
-        'NVIDIA_DLSS_INT8'    { @('DLSSINT8') }
+        'NVIDIA_DLSS5_OPENNR'     { @('DLSS5_OPENNR') }
+        'NVIDIA_COMPLETE_OPENNR'  { @('D3D12','DLSS','DLSSLATEWARP','Streamline','MFG','DLSS5_OPENNR','SDL3') }
+        'NVIDIA_DLSS_INT8'        { @('DLSSINT8') }
         'AMD_PACK'            { @('D3D12','FSR','SDL3') }
         'INTEL_PACK'          { @('D3D12','XESS','SDL3') }
         'MFG_ONLY'            { @('MFG') }

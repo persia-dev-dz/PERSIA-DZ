@@ -1,8 +1,8 @@
-# PERSIA DZ v1.5 — Low-End PC Edition
+# PERSIA DZ v1.6 — Low-End PC Edition
 
 **PERSIA DZ** is a Windows x64 performance, VRAM, RAM, and compatibility release engineered specifically for **6 GB VRAM GPUs** (such as **RTX 3050 6GB**), **6C/12T CPUs** (such as **Ryzen 5 5600**), and **16 GB RAM** systems.
 
-**[💬 Join PERSIA DZ on Fluxer](https://fluxer.gg/sIda9ejI)** · **[☕ Support PERSIA DZ on Ko-fi](https://ko-fi.com/PERSIADEV)** · **[📦 Download Release v1.5](https://github.com/persia-dev-dz/PERSIA-DZ/releases/tag/v1.5)**
+**[💬 Join PERSIA DZ on Fluxer](https://fluxer.gg/sIda9ejI)** · **[☕ Support PERSIA DZ on Ko-fi](https://ko-fi.com/PERSIADEV)** · **[📦 Download Release v1.6](https://github.com/persia-dev-dz/PERSIA-DZ/releases/tag/v1.6)**
 
 > **Legal Notice:** This repository and its release archive contain **no original game files, game assets, saves, caches, or proprietary NVIDIA/AMD/Microsoft DLLs**. Supply your own game copy. Required runtime DLLs are downloaded and SHA-256 verified directly on your PC by `PERSIA-DZ.cmd`.
 
@@ -31,9 +31,9 @@
 
 ---
 
-## VODKA v0.7.5 vs PERSIA DZ v1.5
+## VODKA v0.7.5 vs PERSIA DZ v1.6
 
-| Feature / Subsystem | VODKA v0.7.5 (Upstream) | PERSIA DZ v1.5 (`persia.exe`) |
+| Feature / Subsystem | VODKA v0.7.5 (Upstream) | PERSIA DZ v1.6 (`persia.exe`) |
 |---|---|---|
 | **Target Hardware** | Mid / High-End (8 GB+ VRAM) | **6 GB VRAM** (RTX 3050 6GB) + **6C/12T CPU** + **16 GB RAM** |
 | **VRAM Margin & Shared Spill** | Default `160 MiB` margin | **`640 MiB` margin** + shared-RAM spill guard (`> 96 MiB`) with 150 ms pressure sweeps |
@@ -50,9 +50,9 @@
 
 ---
 
-## Quick Start (`PERSIA-DZ-v1.5`)
+## Quick Start (`PERSIA-DZ-v1.6`)
 
-1. Download **`PERSIA-DZ-v1.5-Universal-x64.zip`** (or **`PERSIA-DZ-v1.5-AMD-Zen3-Ryzen5000+.zip`** for Ryzen 5000+) from **[Releases](https://github.com/persia-dev-dz/PERSIA-DZ/releases/tag/v1.5)** and extract it to a writable folder outside your game directory.
+1. Download **`PERSIA-DZ-v1.6-Universal-x64.zip`** (or **`PERSIA-DZ-v1.6-AMD-Zen3-Ryzen5000+.zip`** for Ryzen 5000+) from **[Releases](https://github.com/persia-dev-dz/PERSIA-DZ/releases/tag/v1.6)** and extract it to a writable folder outside your game directory.
 2. Run **`PERSIA-DZ.cmd`**:
    - **First-Run GPU Wizard (`NVIDIA` / `AMD` / `INTEL`):** Sets vendor defaults without forcing presets onto `settings.ini`, and offers to download & SHA-256 verify Core + your GPU's runtimes (DLSS/Streamline/MFG for NVIDIA, FidelityFX 2.4.0 for AMD, XeSS 3.0.2 for Intel).
    - **Path Setup:** Paste or drag-and-drop your game folder and `game_scarlett_master.exe`.
@@ -89,7 +89,7 @@
 
 ## Checksums
 
-See `SHA256SUMS.txt` in the v1.5 release assets.
+See `SHA256SUMS.txt` in the v1.6 release assets.
 
 ---
 
