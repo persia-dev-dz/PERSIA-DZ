@@ -255,8 +255,8 @@ impl Look {
 
 /// Theme palette for all in-game overlays (F9 performance HUD, F10 settings
 /// menu, and pipeline compilation banner). Mirrors the VODKA launcher's CSS
-/// design tokens (`launcher/src/theme.css`), defaulting to **Ember** (dark
-/// volcanic charcoal & orange) and overridable via `LARP_OVERLAY_THEME`.
+/// design tokens (`launcher/src/theme.css`), defaulting to **Obsidian** (crisp
+/// white & black) and overridable via `LARP_OVERLAY_THEME`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct OverlayPalette {
     bg: [u8; 3],
@@ -399,7 +399,7 @@ impl OverlayPalette {
     }
 
     fn parse(spec: &str) -> Self {
-        let mut p = Self::EMBER;
+        let mut p = Self::OBSIDIAN;
         for part in spec.split(';').map(str::trim).filter(|s| !s.is_empty()) {
             if let Some((key, val)) = part.split_once('=') {
                 if key.eq_ignore_ascii_case("preset") {
@@ -448,7 +448,7 @@ fn palette() -> &'static OverlayPalette {
             .ok()
             .filter(|s| !s.trim().is_empty())
             .map(|s| OverlayPalette::parse(&s))
-            .unwrap_or(OverlayPalette::EMBER)
+            .unwrap_or(OverlayPalette::OBSIDIAN)
     })
 }
 
@@ -1536,7 +1536,7 @@ mod theme_tests {
         assert_eq!(OverlayPalette::parse("ember"), OverlayPalette::EMBER);
         assert_eq!(OverlayPalette::parse("paper"), OverlayPalette::PAPER);
         assert_eq!(OverlayPalette::parse("ink"), OverlayPalette::INK);
-        assert_eq!(OverlayPalette::parse("unknown"), OverlayPalette::EMBER);
+        assert_eq!(OverlayPalette::parse("unknown"), OverlayPalette::OBSIDIAN);
 
         let custom = OverlayPalette::parse("obsidian;accent=#ff5500;bg=#101010;ok=#00ff88");
         assert_eq!(custom.bg, [0x10, 0x10, 0x10]);

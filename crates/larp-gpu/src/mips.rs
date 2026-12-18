@@ -2719,6 +2719,8 @@ fn kept_limit(target: u64, cap: Option<u64>) -> u64 {
 }
 
 /// `LARP_KEPT_MIPS_MB=<n>`: an optional override of [`kept_limit`], in MiB.
+/// Defaults to 96 MiB on `PERSIA_6GB_16GB` when unset to keep VRAM under budget
+/// without degrading active foreground textures.
 fn kept_cap() -> Option<u64> {
     static CAP: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
     *CAP.get_or_init(|| {
@@ -2726,6 +2728,7 @@ fn kept_cap() -> Option<u64> {
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .and_then(|mb| mb.checked_shl(20))
+            .or_else(|| crate::profile::is_persia().then_some(96 << 20))
     })
 }
 

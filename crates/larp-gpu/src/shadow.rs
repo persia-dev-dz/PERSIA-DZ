@@ -334,8 +334,16 @@ pub(crate) fn card_hash_bytes(size: u64) -> u64 {
 /// copy, if the copy is to be there: the size is at least [`CARD_LEAST`]
 /// and below 1 GiB (the compare counts in 32 bits), and the
 /// host has what it takes (`Host::card_ready`).
+fn card_copies_most() -> u64 {
+    if crate::profile::is_persia() {
+        if crate::cardmem::persia_pressured() { 128 << 20 } else { 256 << 20 }
+    } else {
+        CARD_MOST
+    }
+}
+
 fn card_for(size: u64, spilled: &mut bool) -> Option<ID3D12Resource> {
-    let (least, most) = (CARD_LEAST, CARD_MOST);
+    let (least, most) = (CARD_LEAST, card_copies_most());
     if size < least || size >= 1 << 30 {
         return None;
     }

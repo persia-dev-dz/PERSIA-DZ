@@ -663,9 +663,10 @@ mod sampler {
 
     /// A pool's colour, harmonized with the VODKA launcher theme palette.
     fn colour(pool: Pool) -> [u8; 3] {
+        let monochrome = super::super::accent_rgb() == [0xf5, 0xf5, 0xf5];
         match pool {
-            Pool::Streamed => [0xf9, 0x73, 0x16],   // Ember orange
-            Pool::Textures => [0xfb, 0xbf, 0x24],   // Warm amber
+            Pool::Streamed => if monochrome { [0xf5, 0xf5, 0xf5] } else { [0xf9, 0x73, 0x16] },
+            Pool::Textures => if monochrome { [0xd4, 0xd4, 0xd4] } else { [0xfb, 0xbf, 0x24] },
             Pool::Copies => [0x4a, 0xde, 0x80],     // Ready green
             Pool::FedHeap => [0x38, 0xbd, 0xf8],    // Crisp sky
             Pool::Geometry => [0xc0, 0x84, 0xfc],   // Soft violet
